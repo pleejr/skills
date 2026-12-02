@@ -15,7 +15,7 @@
     },
     {
       "name": "infra",
-      "description": "Terraform, access and credential judgment skills.",
+      "description": "Terraform, access and credential judgment skills, plus a githubstatus.com watch that waits out a GitHub outage.",
       "source": "./plugins/infra",
       "category": "development"
     },
