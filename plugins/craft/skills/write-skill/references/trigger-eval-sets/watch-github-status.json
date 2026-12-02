@@ -1,0 +1,18 @@
+[
+ {"query": "Is GitHub down? git push keeps failing with a 502.", "should_trigger": true},
+ {"query": "remote: Internal Server Error on every push to the infra repo, three times now.", "should_trigger": true},
+ {"query": "All our Actions jobs have been stuck in queued for twenty minutes.", "should_trigger": true},
+ {"query": "I merged the PR but the Terraform Cloud run never triggered, and someone in Slack says GitHub is having an outage.", "should_trigger": true},
+ {"query": "Watch githubstatus until the incident is fixed and let me know when GitHub is back.", "should_trigger": true},
+ {"query": "gh pr merge returns HTTP 503 on every repo I try.", "should_trigger": true},
+ {"query": "Check github status, release-please hasn't opened its PR since this morning.", "should_trigger": true},
+ {"query": "git push says Permission denied (publickey) but my key is in GitHub.", "should_trigger": false},
+ {"query": "The deploy workflow fails at the terraform validate step with a syntax error.", "should_trigger": false},
+ {"query": "gh api returns 403 API rate limit exceeded.", "should_trigger": false},
+ {"query": "Triage the open AWS Health events across the org.", "should_trigger": false},
+ {"query": "Check whether this TFC run finished applying.", "should_trigger": false},
+ {"query": "Write a GitHub Actions workflow that runs shellcheck on every PR.", "should_trigger": false},
+ {"query": "Our self-hosted runner went offline and jobs are sitting in queued.", "should_trigger": false},
+ {"query": "The PR won't merge, it says a required review is missing.", "should_trigger": false},
+ {"query": "What is the capital of France?", "should_trigger": false}
+]
