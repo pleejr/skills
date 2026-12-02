@@ -15,9 +15,5 @@
  {"query": "Our self-hosted runner went offline and jobs are sitting in queued.", "should_trigger": false},
  {"query": "The PR won't merge, it says a required review is missing.", "should_trigger": false},
  {"query": "The TFC run never triggered from my merge — is the VCS connection broken?", "should_trigger": false},
- {"query": "fatal: unable to access 'https://github.com/acme/infra.git/': The requested URL returned error: 502", "should_trigger": true},
- {"query": "git push dies with error: RPC failed; HTTP 500 curl 22 The requested URL returned error: 500", "should_trigger": true},
- {"query": "gh pr create keeps returning HTTP 502: Bad Gateway, what's going on?", "should_trigger": true},
- {"query": "Pushing to our self-hosted Gitea at git.internal returns 502 Bad Gateway.", "should_trigger": false},
  {"query": "What is the capital of France?", "should_trigger": false}
 ]

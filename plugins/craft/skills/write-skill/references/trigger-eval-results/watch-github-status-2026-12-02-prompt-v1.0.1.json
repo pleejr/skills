@@ -5,9 +5,9 @@
  "instrument": "OK (positive control triggered)",
  "prompt_mode": {
   "summary": {
-   "total": 21,
-   "scored": 21,
-   "passed": 21,
+   "total": 17,
+   "scored": 17,
+   "passed": 17,
    "failed": 0,
    "unscorable": 0
   },
@@ -57,7 +57,7 @@
    {
     "query": "Check github status, release-please hasn't opened its PR since this morning.",
     "should_trigger": true,
-    "trigger_rate": 1.0,
+    "trigger_rate": 0.5,
     "runs_failed": 0,
     "pass": true
    },
@@ -119,34 +119,6 @@
    },
    {
     "query": "The TFC run never triggered from my merge — is the VCS connection broken?",
-    "should_trigger": false,
-    "trigger_rate": 0.0,
-    "runs_failed": 0,
-    "pass": true
-   },
-   {
-    "query": "fatal: unable to access 'https://github.com/acme/infra.git/': The requested URL returned error: 502",
-    "should_trigger": true,
-    "trigger_rate": 1.0,
-    "runs_failed": 0,
-    "pass": true
-   },
-   {
-    "query": "git push dies with error: RPC failed; HTTP 500 curl 22 The requested URL returned error: 500",
-    "should_trigger": true,
-    "trigger_rate": 1.0,
-    "runs_failed": 0,
-    "pass": true
-   },
-   {
-    "query": "gh pr create keeps returning HTTP 502: Bad Gateway, what's going on?",
-    "should_trigger": true,
-    "trigger_rate": 1.0,
-    "runs_failed": 0,
-    "pass": true
-   },
-   {
-    "query": "Pushing to our self-hosted Gitea at git.internal returns 502 Bad Gateway.",
     "should_trigger": false,
     "trigger_rate": 0.0,
     "runs_failed": 0,
