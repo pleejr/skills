@@ -63,6 +63,7 @@ while [ $# -gt 0 ]; do
 done
 if [ -z "$mode" ]; then echo "CONFIG-ERROR give --once or --watch"; usage >&2; exit 2; fi
 case "$interval" in ''|*[!0-9]*) echo "CONFIG-ERROR --interval must be whole seconds"; exit 2 ;; esac
+interval=$((10#$interval))
 if [ "$interval" -lt "$MIN_INTERVAL" ]; then echo "CONFIG-ERROR --interval must be at least $MIN_INTERVAL seconds"; exit 2; fi
 for tool in curl jq shasum; do
   command -v "$tool" >/dev/null 2>&1 || { echo "CONFIG-ERROR $tool is not installed"; exit 2; }
@@ -90,7 +91,6 @@ if [ -z "$state" ]; then
   key="$(printf '%s' "$components" | shasum | cut -c1-12)"
   state="${TMPDIR:-/tmp}/watch-github-status.$key.last-poll"
 fi
-if [ -L "$state" ]; then echo "CONFIG-ERROR state file $state is a symlink; refusing to write through it"; exit 2; fi
 if [ "$fresh" -eq 1 ]; then rm -f "$state"; fi
 
 now() { date '+%Y-%m-%d %H:%M %Z'; }
@@ -126,7 +126,7 @@ read_status() {
               + part("maintenance"; $maint) + part("untagged"; $untagged)
           elif ($untagged | length) > 0 then
             "POSSIBLY-BLOCKING" + part("untagged"; $untagged)
-          else "CLEAR watched: \($watch | join(", ")) — overall: \(.status.description)"
+          else "CLEAR watched: \($watch | join(", ")) — overall: \(.status.description | clean)"
           end
       end' <<<"$body" 2>&1)"; then
     echo "$(now) FETCH-FAILED unparseable response from $API: ${line:0:200}"
@@ -165,6 +165,7 @@ while true; do
     2) rm -f "$state"; exit 2 ;;
   esac
   # Record only a delivered reading, so a kill mid-fetch does not cost a poll.
-  date +%s >"$state"
+  # Write through a temp file and rename: rename replaces a planted symlink instead of following it.
+  tmp="$(mktemp "$state.XXXXXX")" && date +%s >"$tmp" && mv -f "$tmp" "$state"
   sleep "$interval"
 done

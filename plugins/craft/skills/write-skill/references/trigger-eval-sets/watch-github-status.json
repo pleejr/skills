@@ -14,5 +14,6 @@
  {"query": "Write a GitHub Actions workflow that runs shellcheck on every PR.", "should_trigger": false},
  {"query": "Our self-hosted runner went offline and jobs are sitting in queued.", "should_trigger": false},
  {"query": "The PR won't merge, it says a required review is missing.", "should_trigger": false},
+ {"query": "The TFC run never triggered from my merge — is the VCS connection broken?", "should_trigger": false},
  {"query": "What is the capital of France?", "should_trigger": false}
 ]

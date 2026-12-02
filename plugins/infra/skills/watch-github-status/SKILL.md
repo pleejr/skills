@@ -20,7 +20,7 @@ The all-clear is strict on purpose. GitHub moves an incident to **monitoring** w
 | `--once` | One reading, one line | `0` clear · `10` blocking · `11` possibly blocking · `2` config error · `3` fetch failed |
 | `--watch` | One line per poll every `--interval` seconds (default `1200`, minimum `60`); a `RESOLVED` line, then exit, on the first clear poll | `0` when clear · `2` config error |
 
-Each line starts with the local time, then one of:
+Each reading line starts with the local time (argument and tool errors print without one), then one of:
 
 - `CLEAR watched: … — overall: …`
 - `BLOCKING degraded: <component>=<status> open: "<incident>" [<status>, <impact>] <link> maintenance: … untagged: …` — only the parts that apply.
@@ -41,7 +41,7 @@ Each line starts with the local time, then one of:
 Run `watch-github-status --once` with the components the failing work touches.
 
 - **Exit 10 (blocking)** — the outage is real and touches this work. Go to step 2.
-- **Exit 11 (possibly blocking)** — only untagged incidents are open. Read each name against the failing work: "git", "API", "Actions", "pull requests" or "webhooks" in it, or a symptom that matches the failure, makes it this outage (go to step 2); a Copilot- or Dependabot-only incident does not (treat as exit 0).
+- **Exit 11 (possibly blocking)** — only untagged incidents are open. Read each name against the failing work. It counts as this outage (go to step 2) when it names "git", "API", "Actions", "pull requests" or "webhooks", matches the failure's symptom, or is generic or unscoped ("Disruption with some GitHub services", "degraded performance", "some users") — GitHub's usual first title says nothing about scope. Treat the reading as exit 0 only when every untagged name points at a product the blocked work does not use (Copilot, Codespaces, Pages, Dependabot, notifications).
 - **Exit 2 (config error)** — fix the component names from the list the line prints and run it again; never treat it as a reading.
 - **Exit 0 (clear)** — githubstatus.com reports nothing on those components. Say so with the reading's time, then treat the failure as local: authentication, network or VPN, the runner, the repo's own workflow. Do not start a watch: there is nothing to wait for, and a watch on a clear page ends on its first poll. The status page can trail an incident by minutes; if the failure is widespread (several repos, several people) and the page is still clear, say that and re-read once after ten minutes rather than concluding.
 - **Exit 3 (fetch failed)** — the page itself is unreachable. That is not evidence of a GitHub outage; check local connectivity before anything else.
@@ -62,7 +62,7 @@ Use the **Monitor** tool so each poll arrives as a notification while other work
 
 A monitor expires after at most 30 minutes, shorter than two polls. On each expiry notice, re-arm with the same command minus `--fresh`. The script records the time of each delivered reading in a state file keyed on the component list (under `$TMPDIR`) and waits out the rest of the 20-minute interval, so re-arming does not poll early; a poll killed mid-fetch is not recorded, so the next arm polls at once. `--fresh` on the first arm discards a stale file from an earlier watch on the same list. Re-arming is the only thing to do on expiry — the watch is not done until a `RESOLVED` line arrives.
 
-On each `BLOCKING` line, report only a change (a new status, a component recovered, a new incident); an unchanged line needs no reply. On a `POSSIBLY-BLOCKING` line, the tagged outage is over and only untagged incidents remain: judge their names as in step 1. If none bears on the blocked work, treat the line as the all-clear — stop the monitor with TaskStop and go to step 4 with that line's time. Without this judgement the watch runs on until an unrelated incident (notifications, Copilot, Dependabot) resolves, which can take hours.
+On each `BLOCKING` line, report only a change (a new status, a component recovered, a new incident); an unchanged line needs no reply. On a `POSSIBLY-BLOCKING` line, only untagged incidents remain open: judge their names by the step-1 rule for exit 11. If every one points at a product the blocked work does not use, treat the line as the all-clear — stop the monitor with TaskStop and go to step 4 with that line's time. Without this judgement the watch runs on until an unrelated incident (notifications, Copilot, Dependabot) resolves, which can take hours.
 
 On `FETCH-FAILED`, note it; a single failure is noise, three in a row means the watcher cannot see the page and should be said plainly.
 
