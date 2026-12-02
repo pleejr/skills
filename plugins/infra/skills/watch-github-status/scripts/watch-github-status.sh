@@ -146,11 +146,19 @@ if [ "$mode" = once ]; then
   exit $?
 fi
 
-# --watch: wait out the remainder of the previous interval, if a prior arm polled.
+# --watch keeps a state file: refuse anything there but a regular file or nothing.
+if [ -L "$state" ] || { [ -e "$state" ] && [ ! -f "$state" ]; }; then
+  echo "CONFIG-ERROR state path $state is a symlink or not a regular file"
+  exit 2
+fi
+
+# Wait out the remainder of the previous interval, if a prior arm polled.
 if [ -f "$state" ]; then
   last="$(cat "$state" 2>/dev/null || echo 0)"
   case "$last" in ''|*[!0-9]*) last=0 ;; esac
   wait_for=$(( last + interval - $(date +%s) ))
+  # A future timestamp (clock skew, a stray file) must not stall the watch.
+  if [ "$wait_for" -gt "$interval" ]; then wait_for=$interval; fi
   if [ "$wait_for" -gt 0 ]; then
     echo "$(now) RE-ARMED next poll in $(( (wait_for + 59) / 60 )) min"
     sleep "$wait_for"
@@ -165,7 +173,9 @@ while true; do
     2) rm -f "$state"; exit 2 ;;
   esac
   # Record only a delivered reading, so a kill mid-fetch does not cost a poll.
-  # Write through a temp file and rename: rename replaces a planted symlink instead of following it.
-  tmp="$(mktemp "$state.XXXXXX")" && date +%s >"$tmp" && mv -f "$tmp" "$state"
+  # Write through a temp file and rename, so a reader never sees a half-written file.
+  if tmp="$(mktemp "$state.XXXXXX")"; then
+    if ! { date +%s >"$tmp" && mv -f "$tmp" "$state"; }; then rm -f "$tmp"; fi
+  fi
   sleep "$interval"
 done
