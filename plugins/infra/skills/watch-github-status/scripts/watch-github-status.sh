@@ -47,9 +47,14 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --once) mode=once ;;
     --watch) mode=watch ;;
-    --interval) interval="${2:?--interval needs seconds}"; shift ;;
-    --components) components="${2:?--components needs a list}"; shift ;;
-    --state) state="${2:?--state needs a path}"; shift ;;
+    --interval|--components|--state)
+      if [ -z "${2:-}" ]; then echo "CONFIG-ERROR $1 needs a value"; exit 2; fi
+      case "$1" in
+        --interval) interval="$2" ;;
+        --components) components="$2" ;;
+        --state) state="$2" ;;
+      esac
+      shift ;;
     --fresh) fresh=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "CONFIG-ERROR unknown argument: $1"; usage >&2; exit 2 ;;
@@ -59,6 +64,9 @@ done
 if [ -z "$mode" ]; then echo "CONFIG-ERROR give --once or --watch"; usage >&2; exit 2; fi
 case "$interval" in ''|*[!0-9]*) echo "CONFIG-ERROR --interval must be whole seconds"; exit 2 ;; esac
 if [ "$interval" -lt "$MIN_INTERVAL" ]; then echo "CONFIG-ERROR --interval must be at least $MIN_INTERVAL seconds"; exit 2; fi
+for tool in curl jq shasum; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "CONFIG-ERROR $tool is not installed"; exit 2; }
+done
 
 # skill-config.env: one KEY=value line, optionally exported, quoted, or carrying
 # a trailing comment; CRLF tolerated (same rules as machine-config's lib.sh).
@@ -82,6 +90,7 @@ if [ -z "$state" ]; then
   key="$(printf '%s' "$components" | shasum | cut -c1-12)"
   state="${TMPDIR:-/tmp}/watch-github-status.$key.last-poll"
 fi
+if [ -L "$state" ]; then echo "CONFIG-ERROR state file $state is a symlink; refusing to write through it"; exit 2; fi
 if [ "$fresh" -eq 1 ]; then rm -f "$state"; fi
 
 now() { date '+%Y-%m-%d %H:%M %Z'; }
@@ -97,20 +106,21 @@ read_status() {
     ($w | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $watch
     | def watched($n): any($watch[]; . == $n);
     def tagged: any((.components // [])[]; watched(.name));
+    def clean: tostring | gsub("[[:cntrl:]]"; " ");
     def part($label; $xs): if ($xs | length) > 0 then " \($label): \($xs | join("; "))" else "" end;
     ($watch - [.components[].name]) as $unknown
     | if ($watch | length) == 0 then "CONFIG-ERROR no component names to watch"
       elif ($unknown | length) > 0 then
-        "CONFIG-ERROR unknown component(s): \($unknown | join(", ")) — valid: \([.components[].name] | join(", "))"
+        "CONFIG-ERROR unknown component(s): \($unknown | join(", ") | clean) — valid: \([.components[].name] | join(", ") | clean)"
       else
         ([.components[] | select(watched(.name)) | select(.status != "operational")
-           | "\(.name)=\(.status)"]) as $degraded
+           | "\(.name | clean)=\(.status | clean)"]) as $degraded
         | ([.incidents[] | select(.status != "resolved" and .status != "postmortem")]) as $inc
-        | ([$inc[] | select(tagged) | "\"\(.name)\" [\(.status), \(.impact)] \(.shortlink)"]) as $open
+        | ([$inc[] | select(tagged) | "\"\(.name | clean)\" [\(.status | clean), \(.impact | clean)] \(.shortlink | clean)"]) as $open
         | ([$inc[] | select((.components // []) | length == 0)
-           | "\"\(.name)\" [\(.status), \(.impact)] \(.shortlink)"]) as $untagged
-        | ([(.scheduled_maintenances // [])[] | select(.status == "in_progress") | select(tagged)
-           | "\"\(.name)\" \(.shortlink)"]) as $maint
+           | "\"\(.name | clean)\" [\(.status | clean), \(.impact | clean)] \(.shortlink | clean)"]) as $untagged
+        | ([(.scheduled_maintenances // [])[] | select(.status == "in_progress" or .status == "verifying") | select(tagged)
+           | "\"\(.name | clean)\" \(.shortlink | clean)"]) as $maint
         | if ($degraded | length) + ($open | length) + ($maint | length) > 0 then
             "BLOCKING" + part("degraded"; $degraded) + part("open"; $open)
               + part("maintenance"; $maint) + part("untagged"; $untagged)
