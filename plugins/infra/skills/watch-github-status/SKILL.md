@@ -1,13 +1,15 @@
 ---
 name: watch-github-status
 description: This skill should be used as soon as a `git push` or `git fetch` to GitHub, or a `gh` call, fails server-side — HTTP 500, 502 or 503, or "remote: Internal Server Error" — whether or not anyone has said GitHub is down, and whenever GitHub otherwise looks broken while work depends on it: Actions runs stuck queued or never starting, webhooks not reaching Terraform Cloud or release-please alongside another GitHub failure, pull requests that will not load or merge. Confirms the outage against githubstatus.com, names the blocked work, then polls every 20 minutes in the background and reports when no open incident or degraded component touches the GitHub services the work uses. Triggers: "is GitHub down", "remote: Internal Server Error on every push", "git push keeps failing with 502", "Actions jobs are stuck in queued", "GitHub is down and the TFC run never triggered from the merge", "watch githubstatus until it's fixed", "let me know when GitHub is back". Distinct from `diagnose-denial` (a refusal — 401, 403, permission denied — whose layer is unknown) — this covers GitHub failing to serve at all. NOT for a non-GitHub or GitHub Enterprise Server remote, a single workflow failing on its own code, an offline self-hosted runner, a merge held by branch protection, a 404 on a repo, rate limiting (403/429 with rate-limit headers), or an AWS outage.
-version: 1.0.1
+version: 1.0.2
 summary: Confirm a GitHub outage against githubstatus.com, name the work it blocks, poll every 20 minutes in the background, and report when the watched GitHub services are clear.
 ---
 
 # watch-github-status
 
 A GitHub outage looks like a local failure from inside a session: a push fails, a workflow sits in `queued`, a merge never starts the Terraform Cloud run. The instinct is to retry, re-run or "fix" something — and every retry during an outage either fails again or, worse, half-succeeds and leaves a state to untangle later (a release-please PR built against a webhook that never fired, a TFC workspace that missed its VCS trigger). So the first job is to establish whether GitHub is the cause; the second is to stop touching the blocked work and wait for a real all-clear, not the first green-looking poll.
+
+The skill exists for blocked work only. It starts when work in hand is found blocked and stops as soon as that work can proceed; it is never a standing monitor of GitHub, and an open incident that is not holding anything up needs no watch.
 
 The all-clear is strict on purpose. GitHub moves an incident to **monitoring** while components already read `operational`; the incident is still open and a fix can still roll back. The watch therefore ends only when no unresolved incident or in-progress maintenance names a watched component **and** every watched component reads `operational`. An open incident that names no component at all also holds the watch, until it is judged unrelated (step 3).
 
@@ -43,7 +45,8 @@ Check the host first, by what failed:
 
 - **A `git` push or fetch** — run `watch-github-status --remote-host [<remote>]` in the repo, adding `--fetch` when a fetch or pull failed (no remote named: the remote a plain `git push`, or with `--fetch` a plain `git fetch`, would use). It reads that URL, never prints it, and resolves an SSH alias such as `github-work` through `ssh -G`, because the URL alone hides the real host. Exit `0` means github.com; exit `4` means another host — a self-hosted Git server or GitHub Enterprise Server, which githubstatus.com does not cover: say so and stop. Exit `2` means no repo or no such remote; name the remote.
 - **A `gh` call** — if the error names a URL, its host decides: `github.com` or any `*.github.com` host (`api.`, `uploads.`) is GitHub; anything else is not covered. Many `gh` errors carry no URL (`gh: HTTP 502`, `non-200 OK status code: 502 …`); then the host is the `--hostname` or `-R HOST/OWNER/REPO` value, else `GH_HOST`, else — for a repo command inside a checkout — `watch-github-status --remote-host origin --fetch`, else github.com when `gh auth status` lists only github.com. If none of these settles it, say which host is unknown rather than reading githubstatus.com.
-- **Actions, webhook, or pull-request symptoms, or a plain "is GitHub down"** — no remote to check; go straight on.
+- **Actions, webhook, or pull-request symptoms** — rule out the work's own state first. A pull request whose `mergeable` reads `CONFLICTING` or `UNKNOWN` (`gh pr view <n> --json mergeable`) gets no `pull_request` run, outage or not; and when the same workflow is running in another pull request of the repo right now (`gh run list --limit 5`), GitHub is serving that path and the block is local. Either one: fix the local cause and stop here.
+- **A plain "is GitHub down"** — no remote to check; go straight on.
 
 Then run `watch-github-status --once` with the components the failing work touches.
 
@@ -71,11 +74,13 @@ A monitor expires after at most 30 minutes, shorter than two polls. On each expi
 
 On each `BLOCKING` line, report only a change (a new status, a component recovered, a new incident); an unchanged line needs no reply. On a `POSSIBLY-BLOCKING` line, only untagged incidents remain open: judge their names by the step-1 rule for exit 11. If every one points at a product the blocked work does not use, treat the line as the all-clear — stop the monitor with TaskStop and go to step 4 with that line's time. Without this judgement the watch runs on until an unrelated incident (notifications, Copilot, Dependabot) resolves, which can take hours.
 
+**Stop as soon as the work is unblocked, whatever the page says.** At each poll line, check once whether the blocked item can now proceed — the check has registered, one push lands, the run has started — and check the step-1 local causes again. If it can, the disruption is partial or was never the cause: stop the monitor with TaskStop and go to step 4. One check per poll is not a retry loop; never more often.
+
 On `FETCH-FAILED`, note it; a single failure is noise, three in a row means the watcher cannot see the page and should be said plainly.
 
 **A monitor that exits without a `RESOLVED` line is a broken watcher, not an all-clear** — a `CONFIG-ERROR`, an exit code of `127` (the command is not on `PATH`; use `${CLAUDE_SKILL_DIR}/scripts/watch-github-status.sh`), or any other non-zero exit. Fix the command and re-arm.
 
-### 4. On RESOLVED
+### 4. On RESOLVED, or once the work is unblocked
 
 - Report the all-clear with its time and the incident link from the last blocking line.
 - Resume the queued items from step 2, in order, and check each one landed: the push is on the remote, the workflow ran, the TFC run exists for the merge commit. GitHub does not redeliver a failed webhook on its own, so a merge made during the outage may need its TFC run started by hand or the workflow re-run.
