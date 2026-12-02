@@ -43,10 +43,8 @@ Each reading line starts with the local time (argument and tool errors print wit
 
 **For a missing or stuck check, rule out the pull request itself first.** Read `gh pr view <n> --json mergeable`:
 
-- `CONFLICTING` — GitHub runs no `pull_request` workflow on a pull request with a merge conflict (a `pull_request_target` workflow still runs). The cause is local: resolve the conflict and stop here.
-- `UNKNOWN` — GitHub has not computed mergeability yet. Read it again after about 30 seconds. If it stays `UNKNOWN` and another open pull request in the repo also reads `UNKNOWN`, that points at GitHub: go on below.
-
-Then read the control: `gh run list --workflow <file> --event pull_request --limit 10 --json headBranch,status,createdAt`. A run of the same workflow on another branch, created after the blocked push and already `in_progress` or `completed`, shows GitHub serving that path; cite its branch and `createdAt`, look for a local cause (a `paths` or `branches` filter, `[skip ci]`, a workflow awaiting approval, an invalid workflow file), and stop here. No such run proves nothing either way.
+- `CONFLICTING` — GitHub runs no `pull_request` workflow on a pull request with a merge conflict. The cause is local: resolve the conflict and stop here. (A `pull_request_target` workflow still runs on a conflict, so if the missing check is one of those, go on below.)
+- `UNKNOWN` — GitHub has not computed mergeability yet. Read it again after about 30 seconds; if it is now `CONFLICTING`, see above. Otherwise go on below: `--once` decides.
 
 Then check the host, by what failed:
 
@@ -64,7 +62,7 @@ Then run `watch-github-status --once` with the components the failing work touch
 
 ### 2. Name what is blocked, then stop touching it
 
-If nothing in hand needs the affected components, report the reading and stop: start no watch.
+If nothing in hand needs the affected components, report the reading and stop: start no watch. That includes a request to "watch until GitHub is back" with nothing blocked; say nothing is blocked and give the reading.
 
 Otherwise list the work items the outage holds — the push, the PR merge, the queued workflow run, the TFC run that a merge should have triggered — each with the component it needs. Do not retry pushes, re-run workflows or re-merge in a loop while blocked; queue them for step 4.
 
@@ -78,11 +76,11 @@ Use the **Monitor** tool so each poll arrives as a notification while other work
 - `description`: `GitHub status: <components> — <the blocked item>`
 - `timeout_ms`: `1800000` (the 30-minute maximum)
 
-A monitor expires after at most 30 minutes, shorter than two polls. On each expiry notice, re-arm with the same command minus `--fresh`. The script records the time of each delivered reading in a state file keyed on the component list (under `$TMPDIR`) and waits out the rest of the 20-minute interval, so re-arming does not poll early; a poll killed mid-fetch is not recorded, so the next arm polls at once. `--fresh` on the first arm discards a stale file from an earlier watch on the same list. Re-arming is the only thing to do on expiry — the watch is not done until a `RESOLVED` line arrives.
+A monitor expires after at most 30 minutes, shorter than two polls. On each expiry notice, re-arm with the same command minus `--fresh`. The script records the time of each delivered reading in a state file keyed on the component list (under `$TMPDIR`) and waits out the rest of the 20-minute interval, so re-arming does not poll early; a poll killed mid-fetch is not recorded, so the next arm polls at once. `--fresh` on the first arm discards a stale file from an earlier watch on the same list. Re-arming is the only thing to do on expiry — the watch is not done until a `RESOLVED` line arrives or step 3 stops it.
 
 On each `BLOCKING` line, report only a change (a new status, a component recovered, a new incident); an unchanged line needs no reply. On a `POSSIBLY-BLOCKING` line, only untagged incidents remain open: judge their names by the step-1 rule for exit 11. If every one points at a product the blocked work does not use, treat the line as the all-clear — stop the monitor with TaskStop and go to step 4 with that line's time. Without this judgement the watch runs on until an unrelated incident (notifications, Copilot, Dependabot) resolves, which can take hours.
 
-**Stop as soon as the work is unblocked, whatever the page says.** At each `BLOCKING` or `POSSIBLY-BLOCKING` line, make one read-only check of each blocked item: `git ls-remote <remote>` for a push, `gh pr checks <n>` for a missing check, `gh run view <id> --json status` for a queued run, `gh pr view <n> --json mergeable,mergeStateStatus` for a merge. Never push, re-run or merge to test. If the read shows the path working (the remote answers, the check has registered, the run has started), the disruption is partial or was never the cause: stop the monitor with TaskStop and go to step 4. If a step-1 local cause now shows, stop the monitor and handle it as in step 1.
+**Stop as soon as the work is unblocked, whatever the page says.** At each `BLOCKING` or `POSSIBLY-BLOCKING` line, make one read-only check of each blocked item: `git push --dry-run <remote> <branch>` for a push (it reaches the push service but sends nothing), `gh pr view <n> --json mergeable,statusCheckRollup` for a missing check, `gh run view <id> --json status` for a queued run. A merge or a webhook-driven item (a Terraform Cloud run) has no safe read; it waits for `RESOLVED`. Never push, re-run or merge to test. When an item's read shows it working (the dry run succeeds, the check has registered, the run has started), take it off the list and resume it as in step 4. When no blocked item remains, stop the monitor with TaskStop. If a step-1 local cause now shows, handle it as in step 1.
 
 On `FETCH-FAILED`, note it; a single failure is noise, three in a row means the watcher cannot see the page and should be said plainly.
 
@@ -90,7 +88,7 @@ On `FETCH-FAILED`, note it; a single failure is noise, three in a row means the 
 
 ### 4. On RESOLVED, or once the work is unblocked
 
-- On `RESOLVED`, report the all-clear with its time and the incident link from the last blocking line. On an unblocked stop, report that the work proceeds while that incident is still open, with the last reading, and that the watch ended because the work no longer needs it.
+- On `RESOLVED`, or a `POSSIBLY-BLOCKING` line judged unrelated, report the all-clear with its time and the incident link from the last blocking line. On an unblocked stop, report with the last reading that the work proceeds while that incident is still open and that the watch ended because the work no longer needs it.
 - Resume the queued items from step 2 that have not already landed, in order, and check each one landed: the push is on the remote, the workflow ran, the TFC run exists for the merge commit. GitHub does not redeliver a failed webhook on its own, so a merge made during the outage may need its TFC run started by hand or the workflow re-run.
 - If the session must end before `RESOLVED`, stop the monitor and say the watch is unfinished, with the last reading; never report an outage as over from a poll that was not clear.
 
