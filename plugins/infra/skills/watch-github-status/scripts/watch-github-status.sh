@@ -13,9 +13,10 @@
 #                          or the list is empty — never read as clear
 #   3   FETCH-FAILED       the page could not be read or parsed
 #
-# --remote-host [REMOTE] answers whether a git remote is served by github.com:
-# it takes the push URL (of REMOTE, else the current branch's push remote, else
-# origin), resolves an SSH alias through `ssh -G`, and exits 0 for github.com
+# --remote-host [REMOTE] [--fetch] answers whether a git remote is served by
+# github.com: it takes the push URL (the fetch URL with --fetch) of REMOTE, else
+# of the remote a plain `git push` would use (pushRemote, pushDefault, the
+# branch's remote, origin), resolves an SSH alias through `ssh -G`, and exits 0 for github.com
 # or ssh.github.com, 4 for any other host, 2 when there is no repo or remote.
 #
 # --watch prints one line per poll and exits 0 after the first CLEAR poll
@@ -37,6 +38,7 @@ components=""
 state=""
 fresh=0
 remote=""
+url_kind=push
 
 usage() {
   cat <<'EOF'
@@ -46,16 +48,16 @@ usage: watch-github-status --once|--watch|--remote-host [REMOTE] [--components '
   --components  comma-separated githubstatus.com component names, matched exactly
   --state       file holding the last poll time (default: per component list, under TMPDIR)
   --fresh       forget the last poll time and poll at once
-  --remote-host is the remote's push URL served by github.com? exit 0 yes, 4 no, 2 no repo/remote
+  --remote-host is the remote's push URL (--fetch: fetch URL) served by github.com? exit 0 yes, 4 no, 2 no repo/remote
 EOF
 }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --once) mode=once ;;
-    --watch) mode=watch ;;
-    --remote-host)
-      mode=remote
+    --once|--watch|--remote-host)
+      if [ -n "$mode" ]; then echo "CONFIG-ERROR give one of --once, --watch or --remote-host"; exit 2; fi
+      case "$1" in --once) mode=once ;; --watch) mode=watch ;; --remote-host) mode=remote ;; esac
+      [ "$mode" = remote ] || { shift; continue; }
       case "${2:-}" in ''|-*) ;; *) remote="$2"; shift ;; esac ;;
     --interval|--components|--state)
       if [ -z "${2:-}" ]; then echo "CONFIG-ERROR $1 needs a value"; exit 2; fi
@@ -66,46 +68,65 @@ while [ $# -gt 0 ]; do
       esac
       shift ;;
     --fresh) fresh=1 ;;
+    --fetch) url_kind=fetch ;;
     -h|--help) usage; exit 0 ;;
     *) echo "CONFIG-ERROR unknown argument: $1"; usage >&2; exit 2 ;;
   esac
   shift
 done
-if [ -z "$mode" ]; then echo "CONFIG-ERROR give --once or --watch"; usage >&2; exit 2; fi
+if [ -z "$mode" ]; then echo "CONFIG-ERROR give one of --once, --watch or --remote-host"; usage >&2; exit 2; fi
 case "$interval" in ''|*[!0-9]*) echo "CONFIG-ERROR --interval must be whole seconds"; exit 2 ;; esac
 interval=$((10#$interval))
 if [ "$interval" -lt "$MIN_INTERVAL" ]; then echo "CONFIG-ERROR --interval must be at least $MIN_INTERVAL seconds"; exit 2; fi
 # Resolve the host a git remote really reaches; an SSH alias (Host github-work →
 # HostName github.com) never shows in the URL itself.
 remote_host() {
-  local name="$remote" url host resolved
+  local name="$remote" url shown rest host resolved branch via_ssh=0
   if ! git rev-parse --git-dir >/dev/null 2>&1; then
     echo "CONFIG-ERROR not inside a git repository: $(pwd)"; return 2
   fi
   if [ -z "$name" ]; then
-    name="$(git rev-parse --abbrev-ref --symbolic-full-name '@{push}' 2>/dev/null | cut -d/ -f1)"
-    [ -n "$name" ] || name=origin
+    # git's own order for the remote a plain `git push` uses.
+    branch="$(git symbolic-ref --short -q HEAD 2>/dev/null || true)"
+    if [ -n "$branch" ]; then name="$(git config "branch.$branch.pushRemote" 2>/dev/null || true)"; fi
+    [ -n "$name" ] || name="$(git config remote.pushDefault 2>/dev/null || true)"
+    if [ -z "$name" ] && [ -n "$branch" ]; then name="$(git config "branch.$branch.remote" 2>/dev/null || true)"; fi
+    [ -n "$name" ] && [ "$name" != "." ] || name=origin
   fi
-  if ! url="$(git remote get-url --push "$name" 2>/dev/null)"; then
-    echo "CONFIG-ERROR no git remote named $name"; return 2
+  if [ "$url_kind" = fetch ]; then
+    url="$(git remote get-url "$name" 2>/dev/null)" || { echo "CONFIG-ERROR no git remote named $name"; return 2; }
+  else
+    url="$(git remote get-url --push "$name" 2>/dev/null)" || { echo "CONFIG-ERROR no git remote named $name"; return 2; }
   fi
+  # Never print credentials embedded in a URL.
+  shown="$(printf '%s' "$url" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@?#]*@#\1#')"
   case "$url" in
-    *://*) host="${url#*://}"; host="${host#*@}"; host="${host%%/*}"; host="${host%%:*}" ;;
-    *:*)   host="${url%%:*}"; host="${host#*@}" ;;
-    *)     echo "REMOTE $name $url → local path, not GitHub"; return 4 ;;
+    file://*) echo "REMOTE $name $shown → local path, not GitHub"; return 4 ;;
+    *://*)
+      case "$url" in ssh://*|git+ssh://*|ssh+git://*) via_ssh=1 ;; esac
+      rest="${url#*://}"
+      rest="${rest%%[/?#]*}"   # authority only, so an @ in the path cannot pose as the host
+      host="${rest##*@}"
+      case "$host" in
+        \[*) host="${host%%]*}]" ;;   # bracketed IPv6 literal
+        *)   host="${host%%:*}" ;;
+      esac ;;
+    *:*)
+      rest="${url%%:*}"
+      case "$rest" in */*) echo "REMOTE $name $shown → local path, not GitHub"; return 4 ;; esac
+      host="${rest##*@}"; via_ssh=1 ;;
+    *) echo "REMOTE $name $shown → local path, not GitHub"; return 4 ;;
   esac
   resolved="$host"
-  case "$url" in
-    http://*|https://*) ;;
-    *)
-      # Only a plain hostname reaches ssh, so a crafted URL cannot pass it an option.
-      if printf '%s' "$host" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*$' && command -v ssh >/dev/null 2>&1; then
-        resolved="$(ssh -G "$host" 2>/dev/null | awk '/^hostname /{print $2; exit}')"
-        resolved="${resolved:-$host}"
-      fi ;;
-  esac
+  # Only an ssh transport consults ~/.ssh/config, and only a plain hostname
+  # reaches ssh, so a crafted URL cannot pass it an option.
+  if [ "$via_ssh" -eq 1 ] && printf '%s' "$host" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*$' \
+      && command -v ssh >/dev/null 2>&1; then
+    resolved="$(ssh -G "$host" 2>/dev/null | awk '/^hostname /{print $2; exit}')"
+    resolved="${resolved:-$host}"
+  fi
   resolved="$(printf '%s' "$resolved" | tr '[:upper:]' '[:lower:]')"
-  echo "REMOTE $name $url → host $resolved"
+  echo "REMOTE $name $shown → host $resolved"
   case "$resolved" in github.com|ssh.github.com) return 0 ;; *) return 4 ;; esac
 }
 

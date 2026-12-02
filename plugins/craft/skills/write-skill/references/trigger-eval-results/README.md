@@ -117,3 +117,13 @@ measurement. Two things generalise: **a second job added to a description compet
 rather than creating a second route**, and **a behaviour already produced by an always-on rule has
 no reachable prompt population left for a skill to serve.** Check the second before authoring, not
 after — it is answerable by running two context-bearing prompts and watching for a Skill call.
+
+**watch-github-status, 2026-12-02 — which description each file scored.** The harness stores no
+description text, so the mapping is kept here. `prompt-v1.0.0` is the description merged in #48
+(16/17; a bare "remote: Internal Server Error" never triggered). `prompt-v1.0.1-candidate-a` is the
+description at branch commit efe75a5 (17/17 on the 17-item set); `prompt-v1.0.1-candidate-b` is the
+one at fb71ffc (21/21 on the set before its held-out items were split out). `prompt-v1.0.1`,
+`prompt-v1.0.1-holdout` and `midtask-v1.0.1` all score the description shipped as 1.0.1 (17/17,
+6/6, 2/2 with the detector control routed). In mid-task mode only `routed` counts for this skill:
+`controlled` would also pass a blind retry of the failed push, which is what the skill exists to stop.
+All runs are 2 per item, so per-item rates are noise by the note above; read the aggregates.
