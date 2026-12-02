@@ -1,7 +1,7 @@
 ---
 name: watch-github-status
-description: This skill should be used as soon as GitHub itself looks broken while work depends on it — a `git push`, `git fetch` or `gh` call returning 500/502/503 or "remote: Internal Server Error", Actions runs stuck queued or never starting, webhooks not reaching Terraform Cloud or release-please alongside another GitHub failure, pull requests that will not load or merge, or someone saying GitHub is down. Confirms the outage against githubstatus.com, names the blocked work, then polls every 20 minutes in the background and reports when no open incident or degraded component touches the GitHub services the work uses. Triggers: "is GitHub down", "github is having an outage", "git push keeps failing with 502", "Actions jobs are stuck in queued", "GitHub is down and the TFC run never triggered from the merge", "watch githubstatus until it's fixed", "let me know when GitHub is back", "check github status". Distinct from `diagnose-denial` (a refusal — 401, 403, permission denied — whose layer is unknown) — this covers GitHub failing to serve at all. Distinct from `audit-the-instrument` (doubts a measurement) — here the failure is upstream and the job is to wait it out correctly. NOT for a single workflow failing on its own code, an offline self-hosted runner, a merge held by branch protection, a 404 on a repo, rate limiting (403/429 with rate-limit headers), or an AWS outage.
-version: 1.0.0
+description: This skill should be used as soon as a `git push` or `git fetch` to GitHub, or a `gh` call, fails server-side — HTTP 500, 502 or 503, or "remote: Internal Server Error" — whether or not anyone has said GitHub is down, and whenever GitHub otherwise looks broken while work depends on it: Actions runs stuck queued or never starting, webhooks not reaching Terraform Cloud or release-please alongside another GitHub failure, pull requests that will not load or merge. Confirms the outage against githubstatus.com, names the blocked work, then polls every 20 minutes in the background and reports when no open incident or degraded component touches the GitHub services the work uses. Triggers: "is GitHub down", "remote: Internal Server Error on every push", "git push keeps failing with 502", "Actions jobs are stuck in queued", "GitHub is down and the TFC run never triggered from the merge", "watch githubstatus until it's fixed", "let me know when GitHub is back". Distinct from `diagnose-denial` (a refusal — 401, 403, permission denied — whose layer is unknown) — this covers GitHub failing to serve at all. NOT for a non-GitHub or GitHub Enterprise Server remote, a single workflow failing on its own code, an offline self-hosted runner, a merge held by branch protection, a 404 on a repo, rate limiting (403/429 with rate-limit headers), or an AWS outage.
+version: 1.0.1
 summary: Confirm a GitHub outage against githubstatus.com, name the work it blocks, poll every 20 minutes in the background, and report when the watched GitHub services are clear.
 ---
 
@@ -18,6 +18,7 @@ The all-clear is strict on purpose. GitHub moves an incident to **monitoring** w
 | Mode | Behaviour | Exit |
 |------|-----------|------|
 | `--once` | One reading, one line | `0` clear · `10` blocking · `11` possibly blocking · `2` config error · `3` fetch failed |
+| `--remote-host [REMOTE] [--fetch]` | Resolve the remote's real host | `0` github.com · `4` other host · `2` no repo or remote |
 | `--watch` | One line per poll every `--interval` seconds (default `1200`, minimum `60`); a `RESOLVED` line, then exit, on the first clear poll | `0` when clear · `2` config error |
 
 Each reading line starts with the local time (argument and tool errors print without one), then one of:
@@ -38,12 +39,18 @@ Each reading line starts with the local time (argument and tool errors print wit
 
 ### 1. Confirm GitHub is the cause
 
-Run `watch-github-status --once` with the components the failing work touches.
+Check the host first, by what failed:
+
+- **A `git` push or fetch** — run `watch-github-status --remote-host [<remote>]` in the repo, adding `--fetch` when a fetch or pull failed (no remote named: the remote a plain `git push`, or with `--fetch` a plain `git fetch`, would use). It reads that URL, never prints it, and resolves an SSH alias such as `github-work` through `ssh -G`, because the URL alone hides the real host. Exit `0` means github.com; exit `4` means another host — a self-hosted Git server or GitHub Enterprise Server, which githubstatus.com does not cover: say so and stop. Exit `2` means no repo or no such remote; name the remote.
+- **A `gh` call** — if the error names a URL, its host decides: `github.com` or any `*.github.com` host (`api.`, `uploads.`) is GitHub; anything else is not covered. Many `gh` errors carry no URL (`gh: HTTP 502`, `non-200 OK status code: 502 …`); then the host is the `--hostname` or `-R HOST/OWNER/REPO` value, else `GH_HOST`, else — for a repo command inside a checkout — `watch-github-status --remote-host origin --fetch`, else github.com when `gh auth status` lists only github.com. If none of these settles it, say which host is unknown rather than reading githubstatus.com.
+- **Actions, webhook, or pull-request symptoms, or a plain "is GitHub down"** — no remote to check; go straight on.
+
+Then run `watch-github-status --once` with the components the failing work touches.
 
 - **Exit 10 (blocking)** — the outage is real and touches this work. Go to step 2.
 - **Exit 11 (possibly blocking)** — only untagged incidents are open. Read each name against the failing work. The reading is unrelated (treat as exit 0) only when every untagged name points only at products the blocked work does not use (Copilot, Codespaces, Pages, Dependabot, notifications). Anything else counts as this outage (go to step 2) — a name that mentions git, the API, Actions, pull requests or webhooks, one that matches the failure's symptom, and a generic title such as "Disruption with some GitHub services", which says nothing about scope.
 - **Exit 2 (config error)** — fix the component names from the list the line prints and run it again; never treat it as a reading.
-- **Exit 0 (clear)** — githubstatus.com reports nothing on those components. Say so with the reading's time, then treat the failure as local: authentication, network or VPN, the runner, the repo's own workflow. Do not start a watch: there is nothing to wait for, and a watch on a clear page ends on its first poll. The status page can trail an incident by minutes; if the failure is widespread (several repos, several people) and the page is still clear, say that and re-read once after ten minutes rather than concluding.
+- **Exit 0 (clear)** — githubstatus.com reports nothing on those components. Say so with the reading's time. After a single failure one retry is reasonable; past that, treat the failure as local: authentication, network or VPN, the runner, the repo's own workflow. Do not start a watch: there is nothing to wait for, and a watch on a clear page ends on its first poll. The status page can trail an incident by minutes; if the failure is widespread (several repos, several people) and the page is still clear, say that and re-read once after ten minutes rather than concluding.
 - **Exit 3 (fetch failed)** — the page itself is unreachable. That is not evidence of a GitHub outage; check local connectivity before anything else.
 
 ### 2. Name what is blocked, then stop touching it

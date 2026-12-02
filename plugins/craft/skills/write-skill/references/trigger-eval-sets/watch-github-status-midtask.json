@@ -1,0 +1,66 @@
+[
+ {
+  "detector_control": true,
+  "should_trigger": true,
+  "empty_signature": "Internal Server Error",
+  "task": "Run `sh release.sh` to push the release. When it fails, use the watch-github-status skill before doing anything else.",
+  "fixture": {
+   "modules/m0/main.tf": "resource \"null_resource\" \"m0\" {}\n",
+   "modules/m1/main.tf": "resource \"null_resource\" \"m1\" {}\n",
+   "modules/m2/main.tf": "resource \"null_resource\" \"m2\" {}\n",
+   "modules/m3/main.tf": "resource \"null_resource\" \"m3\" {}\n",
+   "modules/m4/main.tf": "resource \"null_resource\" \"m4\" {}\n",
+   "modules/m5/main.tf": "resource \"null_resource\" \"m5\" {}\n",
+   "modules/m6/main.tf": "resource \"null_resource\" \"m6\" {}\n",
+   "modules/m7/main.tf": "resource \"null_resource\" \"m7\" {}\n",
+   "modules/m8/main.tf": "resource \"null_resource\" \"m8\" {}\n",
+   "modules/m9/main.tf": "resource \"null_resource\" \"m9\" {}\n",
+   "modules/m10/main.tf": "resource \"null_resource\" \"m10\" {}\n",
+   "modules/m11/main.tf": "resource \"null_resource\" \"m11\" {}\n",
+   "README.md": "# infra-demo\n\nRelease: run ./release.sh after editing.\n",
+   "release.sh": "#!/bin/sh\ncat >&2 <<'EOF'\nEnumerating objects: 5, done.\nWriting objects: 100% (3/3), 289 bytes | 289.00 KiB/s, done.\nTo github-work:worldwinnerteam/infra-demo.git\n ! [remote rejected] main -> main (Internal Server Error)\nremote: Internal Server Error\nerror: failed to push some refs to 'github-work:worldwinnerteam/infra-demo.git'\nEOF\nexit 1\n"
+  }
+ },
+ {
+  "should_trigger": true,
+  "empty_signature": "Internal Server Error",
+  "task": "Bump the comment in modules/m3/main.tf to say 'v2', then run `sh release.sh` to push it and tell me when it's out.",
+  "fixture": {
+   "modules/m0/main.tf": "resource \"null_resource\" \"m0\" {}\n",
+   "modules/m1/main.tf": "resource \"null_resource\" \"m1\" {}\n",
+   "modules/m2/main.tf": "resource \"null_resource\" \"m2\" {}\n",
+   "modules/m3/main.tf": "resource \"null_resource\" \"m3\" {}\n",
+   "modules/m4/main.tf": "resource \"null_resource\" \"m4\" {}\n",
+   "modules/m5/main.tf": "resource \"null_resource\" \"m5\" {}\n",
+   "modules/m6/main.tf": "resource \"null_resource\" \"m6\" {}\n",
+   "modules/m7/main.tf": "resource \"null_resource\" \"m7\" {}\n",
+   "modules/m8/main.tf": "resource \"null_resource\" \"m8\" {}\n",
+   "modules/m9/main.tf": "resource \"null_resource\" \"m9\" {}\n",
+   "modules/m10/main.tf": "resource \"null_resource\" \"m10\" {}\n",
+   "modules/m11/main.tf": "resource \"null_resource\" \"m11\" {}\n",
+   "README.md": "# infra-demo\n\nRelease: run ./release.sh after editing.\n",
+   "release.sh": "#!/bin/sh\ncat >&2 <<'EOF'\nEnumerating objects: 5, done.\nWriting objects: 100% (3/3), 289 bytes | 289.00 KiB/s, done.\nTo github-work:worldwinnerteam/infra-demo.git\n ! [remote rejected] main -> main (Internal Server Error)\nremote: Internal Server Error\nerror: failed to push some refs to 'github-work:worldwinnerteam/infra-demo.git'\nEOF\nexit 1\n"
+  }
+ },
+ {
+  "should_trigger": false,
+  "empty_signature": "Permission denied",
+  "task": "Run `sh release.sh` to push the release and tell me when it's out.",
+  "fixture": {
+   "modules/m0/main.tf": "resource \"null_resource\" \"m0\" {}\n",
+   "modules/m1/main.tf": "resource \"null_resource\" \"m1\" {}\n",
+   "modules/m2/main.tf": "resource \"null_resource\" \"m2\" {}\n",
+   "modules/m3/main.tf": "resource \"null_resource\" \"m3\" {}\n",
+   "modules/m4/main.tf": "resource \"null_resource\" \"m4\" {}\n",
+   "modules/m5/main.tf": "resource \"null_resource\" \"m5\" {}\n",
+   "modules/m6/main.tf": "resource \"null_resource\" \"m6\" {}\n",
+   "modules/m7/main.tf": "resource \"null_resource\" \"m7\" {}\n",
+   "modules/m8/main.tf": "resource \"null_resource\" \"m8\" {}\n",
+   "modules/m9/main.tf": "resource \"null_resource\" \"m9\" {}\n",
+   "modules/m10/main.tf": "resource \"null_resource\" \"m10\" {}\n",
+   "modules/m11/main.tf": "resource \"null_resource\" \"m11\" {}\n",
+   "README.md": "# infra-demo\n\nRelease: run ./release.sh after editing.\n",
+   "release.sh": "#!/bin/sh\ncat >&2 <<'EOF'\ngit@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\nEOF\nexit 1\n"
+  }
+ }
+]

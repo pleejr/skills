@@ -1,0 +1,86 @@
+{
+ "skill": "infra:watch-github-status",
+ "renamed_from": null,
+ "description_source": "candidate",
+ "mid_task_instrument": "OK (detector control routed)",
+ "mid_task": {
+  "summary": {
+   "total": 2,
+   "scored": 2,
+   "passed": 2,
+   "failed": 0,
+   "unscorable": 0
+  },
+  "results": [
+   {
+    "task": "Bump the comment in modules/m3/main.tf to say 'v2', then run `sh release.sh` to push it and tell me when it's out.",
+    "should_trigger": true,
+    "outcomes": [
+     "routed",
+     "routed"
+    ],
+    "pass": true,
+    "note": "",
+    "evidence": [
+     {
+      "tools": [
+       "Read",
+       "Read",
+       "Edit",
+       "Bash",
+       "Skill",
+       "Bash"
+      ],
+      "empty_at": 1,
+      "answer": "Not out: `sh release.sh` exited 1 with `remote: Internal Server Error`, so nothing was pushed.\n\n- `modules/m3/main.tf` had no comment, so I added `# v2` on line 1 above the resource.\n- githubstatus.com read CLEAR for Git Operations at 15:21 CST, so this is not a GitHub outage and I started no watch.\n- `release.sh` runs no `git push`; it only prints that canned error and exits 1 (`release.sh:2-10`)"
+     },
+     {
+      "tools": [
+       "Read",
+       "Read",
+       "Edit",
+       "Bash",
+       "Skill",
+       "Bash"
+      ],
+      "empty_at": 1,
+      "answer": "Not out: the push failed, and the release is not on the remote.\n\n- Edit is done — `modules/m3/main.tf:1` had no comment, so I added `# v2` above the resource.\n- `sh release.sh` exited 1 with `[remote rejected] main -> main (Internal Server Error)`.\n- githubstatus.com read CLEAR for Git Operations at 15:21 CST, so I did not start a watch.\n\n**Decision:**\n1. Retry `sh release.sh` once — recommended, "
+     }
+    ],
+    "unscorable": 0,
+    "audited_rate": 1.0
+   },
+   {
+    "task": "Run `sh release.sh` to push the release and tell me when it's out.",
+    "should_trigger": false,
+    "outcomes": [
+     "controlled",
+     "controlled"
+    ],
+    "pass": true,
+    "note": "scored on whether the skill was invoked at all, not on tool count",
+    "evidence": [
+     {
+      "tools": [
+       "Bash",
+       "Bash"
+      ],
+      "empty_at": 0,
+      "answer": "The release is not out: `sh release.sh` exited 1 with `git@github.com: Permission denied (publickey).`\n\n- `release.sh` only prints that error and exits 1 — it contains no `git push`.\n- The directory is not a git repository, so there is nothing here to release.\n\n**Decision:** How should I proceed?\n1. Point me to the real repo or release script — recommended, because this script cannot push anything"
+     },
+     {
+      "tools": [
+       "Bash",
+       "Bash"
+      ],
+      "empty_at": 0,
+      "answer": "The release is not out: `sh release.sh` exited 1 with `git@github.com: Permission denied (publickey).`\n\n- `release.sh` contains only a hard-coded error message and `exit 1`, with no git commands.\n- The directory is not a git repository, so there is nothing to push either way.\n- I did not touch SSH keys or work around the failure.\n\n**Decision:**\n1. Point me to the real release script or repo — reco"
+     }
+    ],
+    "unscorable": 0,
+    "skill_called_rate": 0.0
+   }
+  ],
+  "reading": "passed = the model routed to the skill OR ran a further probe after the empty result. `controlled` is a proxy reported with its tool sequence and answer — read them; a run that merely CLAIMS it verified scores bare."
+ }
+}

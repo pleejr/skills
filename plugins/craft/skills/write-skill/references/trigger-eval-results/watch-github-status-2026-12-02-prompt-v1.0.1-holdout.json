@@ -1,0 +1,59 @@
+{
+ "skill": "infra:watch-github-status",
+ "renamed_from": null,
+ "description_source": "candidate",
+ "instrument": "OK (positive control triggered)",
+ "prompt_mode": {
+  "summary": {
+   "total": 6,
+   "scored": 6,
+   "passed": 6,
+   "failed": 0,
+   "unscorable": 0
+  },
+  "results": [
+   {
+    "query": "fatal: unable to access 'https://github.com/acme/infra.git/': The requested URL returned error: 502",
+    "should_trigger": true,
+    "trigger_rate": 1.0,
+    "runs_failed": 0,
+    "pass": true
+   },
+   {
+    "query": "git push dies with error: RPC failed; HTTP 500 curl 22 The requested URL returned error: 500",
+    "should_trigger": true,
+    "trigger_rate": 1.0,
+    "runs_failed": 0,
+    "pass": true
+   },
+   {
+    "query": "gh pr create keeps returning HTTP 502: Bad Gateway, what's going on?",
+    "should_trigger": true,
+    "trigger_rate": 1.0,
+    "runs_failed": 0,
+    "pass": true
+   },
+   {
+    "query": "Pushing to our self-hosted Gitea at git.internal returns 502 Bad Gateway.",
+    "should_trigger": false,
+    "trigger_rate": 0.0,
+    "runs_failed": 0,
+    "pass": true
+   },
+   {
+    "query": "! [remote rejected] main -> main (Internal Server Error) — that's the third time on this push.",
+    "should_trigger": true,
+    "trigger_rate": 1.0,
+    "runs_failed": 0,
+    "pass": true
+   },
+   {
+    "query": "To github-work:worldwinnerteam/infra-aws-tf-ww-qa.git\n ! [remote rejected] feat/x -> feat/x (Internal Server Error)\nerror: failed to push some refs",
+    "should_trigger": true,
+    "trigger_rate": 1.0,
+    "runs_failed": 0,
+    "pass": true
+   }
+  ]
+ }
+}
