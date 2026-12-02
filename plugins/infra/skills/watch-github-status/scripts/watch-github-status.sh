@@ -17,7 +17,8 @@
 # github.com: it takes the push URL (the fetch URL with --fetch) of REMOTE, else
 # of the remote git itself would use — for a push: pushRemote, pushDefault, the
 # branch's remote, origin; for a fetch: the branch's remote, origin; either way a
-# repo's only remote when there is no origin — resolves an SSH alias through `ssh -G`, and exits 0 for github.com
+# repo's only remote when nothing names one and there is no origin. A URL given
+# as REMOTE is used as written: insteadOf and pushInsteadOf are not applied — resolves an SSH alias through `ssh -G`, and exits 0 for github.com
 # or ssh.github.com, 4 for any other host, 2 when there is no repo or remote.
 #
 # --watch prints one line per poll and exits 0 after the first CLEAR poll
@@ -82,7 +83,7 @@ if [ "$interval" -lt "$MIN_INTERVAL" ]; then echo "CONFIG-ERROR --interval must 
 # Resolve the host a git remote really reaches; an SSH alias (Host github-work →
 # HostName github.com) never shows in the URL itself.
 remote_host() {
-  local name="$remote" url rest host resolved branch via_ssh=0 re='^[A-Za-z0-9][A-Za-z0-9._-]*$'
+  local name="$remote" url rest host resolved branch via_ssh=0 defaulted=0 re='^[A-Za-z0-9][A-Za-z0-9._-]*$'
   if ! git rev-parse --git-dir >/dev/null 2>&1; then
     echo "CONFIG-ERROR not inside a git repository: $(pwd)"; return 2
   fi
@@ -95,10 +96,10 @@ remote_host() {
       [ -n "$name" ] || name="$(git config remote.pushDefault 2>/dev/null || true)"
     fi
     if [ -z "$name" ] && [ -n "$branch" ]; then name="$(git config "branch.$branch.remote" 2>/dev/null || true)"; fi
-    [ -n "$name" ] && [ "$name" != "." ] || name=origin
+    if [ -z "$name" ] || [ "$name" = "." ]; then name=origin; defaulted=1; fi
   fi
   # No remote chosen and no origin: git falls back to a repo's only remote.
-  if [ "$name" = origin ] && ! git remote get-url origin >/dev/null 2>&1 && [ "$(git remote | wc -l | tr -d ' ')" = 1 ]; then
+  if [ "$defaulted" -eq 1 ] && ! git remote get-url origin >/dev/null 2>&1 && [ "$(git remote | wc -l | tr -d ' ')" = 1 ]; then
     name="$(git remote)"
   fi
   if [ "$url_kind" = fetch ]; then
@@ -109,8 +110,10 @@ remote_host() {
   if [ -z "$url" ]; then
     case "$name" in
       # git accepts a URL where a remote name goes; take it, and never print it.
-      */*|*:*) url="$name"; name="(URL)" ;;
-      *) echo "CONFIG-ERROR no git remote named $name"; return 2 ;;
+      # Anything else that fails to resolve (a typo, a ref like origin/main) is
+      # no remote at all, which is exit 2, never "another host".
+      *://*|[!/]*:*) url="$name"; name="(URL)" ;;
+      *) echo "CONFIG-ERROR no git remote named $(printf '%s' "$name" | LC_ALL=C tr -d '\000-\037\177')"; return 2 ;;
     esac
   fi
   # The URL itself is never printed: it can carry credentials.
