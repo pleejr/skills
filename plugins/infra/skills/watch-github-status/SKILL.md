@@ -42,7 +42,7 @@ Each reading line starts with the local time (argument and tool errors print wit
 Check the host first, by what failed:
 
 - **A `git` push or fetch** — run `watch-github-status --remote-host [<remote>]` in the repo, adding `--fetch` when a fetch or pull failed (no remote named: the remote a plain `git push`, or with `--fetch` a plain `git fetch`, would use). It reads that URL, never prints it, and resolves an SSH alias such as `github-work` through `ssh -G`, because the URL alone hides the real host. Exit `0` means github.com; exit `4` means another host — a self-hosted Git server or GitHub Enterprise Server, which githubstatus.com does not cover: say so and stop. Exit `2` means no repo or no such remote; name the remote.
-- **A `gh` call** — the host is the `--hostname` or `-R HOST/OWNER/REPO` value; else, inside a repo, what `--remote-host upstream` resolves when an `upstream` remote exists, else `--remote-host origin` (`gh` picks its repo from those remotes, not from the push remote); else `GH_HOST`; else github.com.
+- **A `gh` call** — read the host from the error: `gh` names the URL it called (`https://api.github.com/…` is github.com; any other host, such as an Enterprise Server, is not covered). With no URL in the error, the host is the `--hostname` or `-R HOST/OWNER/REPO` value, else `GH_HOST`, else github.com.
 - **Actions, webhook, or pull-request symptoms, or a plain "is GitHub down"** — no remote to check; go straight on.
 
 Then run `watch-github-status --once` with the components the failing work touches.

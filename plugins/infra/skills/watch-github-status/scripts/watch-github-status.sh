@@ -15,8 +15,9 @@
 #
 # --remote-host [REMOTE] [--fetch] answers whether a git remote is served by
 # github.com: it takes the push URL (the fetch URL with --fetch) of REMOTE, else
-# of the remote a plain `git push` would use (pushRemote, pushDefault, the
-# branch's remote, origin), resolves an SSH alias through `ssh -G`, and exits 0 for github.com
+# of the remote git itself would use — for a push: pushRemote, pushDefault, the
+# branch's remote, origin; for a fetch: the branch's remote, origin; either way a
+# repo's only remote when there is no origin — resolves an SSH alias through `ssh -G`, and exits 0 for github.com
 # or ssh.github.com, 4 for any other host, 2 when there is no repo or remote.
 #
 # --watch prints one line per poll and exits 0 after the first CLEAR poll
@@ -96,10 +97,21 @@ remote_host() {
     if [ -z "$name" ] && [ -n "$branch" ]; then name="$(git config "branch.$branch.remote" 2>/dev/null || true)"; fi
     [ -n "$name" ] && [ "$name" != "." ] || name=origin
   fi
+  # No remote chosen and no origin: git falls back to a repo's only remote.
+  if [ "$name" = origin ] && ! git remote get-url origin >/dev/null 2>&1 && [ "$(git remote | wc -l | tr -d ' ')" = 1 ]; then
+    name="$(git remote)"
+  fi
   if [ "$url_kind" = fetch ]; then
-    url="$(git remote get-url "$name" 2>/dev/null)" || { echo "CONFIG-ERROR no git remote named $name"; return 2; }
+    url="$(git remote get-url "$name" 2>/dev/null)" || url=""
   else
-    url="$(git remote get-url --push "$name" 2>/dev/null)" || { echo "CONFIG-ERROR no git remote named $name"; return 2; }
+    url="$(git remote get-url --push "$name" 2>/dev/null)" || url=""
+  fi
+  if [ -z "$url" ]; then
+    case "$name" in
+      # git accepts a URL where a remote name goes; take it, and never print it.
+      */*|*:*) url="$name"; name="(URL)" ;;
+      *) echo "CONFIG-ERROR no git remote named $name"; return 2 ;;
+    esac
   fi
   # The URL itself is never printed: it can carry credentials.
   case "$url" in
@@ -126,8 +138,12 @@ remote_host() {
     resolved="$(ssh -G "$host" 2>/dev/null | awk '/^hostname /{print $2; exit}')"
     resolved="${resolved:-$host}"
   fi
-  # Lowercase, and drop control characters so a crafted host cannot forge a line.
-  resolved="$(printf '%s' "$resolved" | tr '[:upper:]' '[:lower:]' | tr -d '\000-\037\177')"
+  # A control character is never part of a real host: refuse it, and print it stripped.
+  if [[ $resolved == *[[:cntrl:]]* ]]; then
+    echo "REMOTE $name ($url_kind URL) → host $(printf '%s' "$resolved" | LC_ALL=C tr -d '\000-\037\177') (contains control characters)"
+    return 4
+  fi
+  resolved="$(printf '%s' "$resolved" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
   echo "REMOTE $name ($url_kind URL) → host $resolved"
   case "$resolved" in github.com|ssh.github.com) return 0 ;; *) return 4 ;; esac
 }
