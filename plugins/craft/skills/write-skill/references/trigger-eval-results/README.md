@@ -1,7 +1,8 @@
 # trigger-eval results
 
 Raw `scripts/trigger_eval.py` output, kept verbatim. One file per skill per date per mode:
-`<skill>-<YYYY-MM-DD>-<prompt|midtask>[-v<version>].json`. Add the version suffix once a
+`<skill>-<YYYY-MM-DD>-<prompt|midtask>[-v<version>][-<qualifier>].json`, where a qualifier
+names a holdout set or an unshipped candidate (`-holdout`, `-candidate-a`). Add the version suffix once a
 second run exists for the same skill and date — the description, not the calendar, is what a
 score belongs to, and two runs a day apart can straddle an edit made by someone else.
 

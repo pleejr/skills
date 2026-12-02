@@ -18,7 +18,7 @@ The all-clear is strict on purpose. GitHub moves an incident to **monitoring** w
 | Mode | Behaviour | Exit |
 |------|-----------|------|
 | `--once` | One reading, one line | `0` clear · `10` blocking · `11` possibly blocking · `2` config error · `3` fetch failed |
-| `--remote-host [REMOTE]` | Resolve the remote's real host | `0` github.com · `4` other host · `2` no repo or remote |
+| `--remote-host [REMOTE] [--fetch]` | Resolve the remote's real host | `0` github.com · `4` other host · `2` no repo or remote |
 | `--watch` | One line per poll every `--interval` seconds (default `1200`, minimum `60`); a `RESOLVED` line, then exit, on the first clear poll | `0` when clear · `2` config error |
 
 Each reading line starts with the local time (argument and tool errors print without one), then one of:
@@ -41,8 +41,8 @@ Each reading line starts with the local time (argument and tool errors print wit
 
 Check the host first, by what failed:
 
-- **A `git` push or fetch** — run `watch-github-status --remote-host [<remote>]` in the repo, adding `--fetch` when a fetch or pull failed (no remote named: the remote a plain `git push` uses). It reads the push URL and resolves an SSH alias such as `github-work` through `ssh -G`, because the URL alone hides the real host. Exit `0` means github.com; exit `4` means another host — a self-hosted Git server or GitHub Enterprise Server, which githubstatus.com does not cover: say so and stop. Exit `2` means no repo or no such remote; name the remote.
-- **A `gh` call** — the host is the `--hostname` or `-R HOST/OWNER/REPO` value; else, inside a repo, what `--remote-host` resolves; else `GH_HOST`; else github.com.
+- **A `git` push or fetch** — run `watch-github-status --remote-host [<remote>]` in the repo, adding `--fetch` when a fetch or pull failed (no remote named: the remote a plain `git push`, or with `--fetch` a plain `git fetch`, would use). It reads that URL, never prints it, and resolves an SSH alias such as `github-work` through `ssh -G`, because the URL alone hides the real host. Exit `0` means github.com; exit `4` means another host — a self-hosted Git server or GitHub Enterprise Server, which githubstatus.com does not cover: say so and stop. Exit `2` means no repo or no such remote; name the remote.
+- **A `gh` call** — the host is the `--hostname` or `-R HOST/OWNER/REPO` value; else, inside a repo, what `--remote-host upstream` resolves when an `upstream` remote exists, else `--remote-host origin` (`gh` picks its repo from those remotes, not from the push remote); else `GH_HOST`; else github.com.
 - **Actions, webhook, or pull-request symptoms, or a plain "is GitHub down"** — no remote to check; go straight on.
 
 Then run `watch-github-status --once` with the components the failing work touches.

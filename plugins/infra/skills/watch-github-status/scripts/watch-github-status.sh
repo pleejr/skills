@@ -42,7 +42,7 @@ url_kind=push
 
 usage() {
   cat <<'EOF'
-usage: watch-github-status --once|--watch|--remote-host [REMOTE] [--components 'A,B'] [--interval SECONDS] [--state FILE] [--fresh]
+usage: watch-github-status --once|--watch|--remote-host [REMOTE] [--fetch] [--components 'A,B'] [--interval SECONDS] [--state FILE] [--fresh]
   --once        one reading; exit 0 clear, 10 blocking, 11 possibly blocking, 2 config error, 3 fetch failed
   --watch       one line per poll every --interval seconds (default 1200, minimum 60); exit 0 once clear
   --components  comma-separated githubstatus.com component names, matched exactly
@@ -81,15 +81,18 @@ if [ "$interval" -lt "$MIN_INTERVAL" ]; then echo "CONFIG-ERROR --interval must 
 # Resolve the host a git remote really reaches; an SSH alias (Host github-work →
 # HostName github.com) never shows in the URL itself.
 remote_host() {
-  local name="$remote" url shown rest host resolved branch via_ssh=0
+  local name="$remote" url rest host resolved branch via_ssh=0 re='^[A-Za-z0-9][A-Za-z0-9._-]*$'
   if ! git rev-parse --git-dir >/dev/null 2>&1; then
     echo "CONFIG-ERROR not inside a git repository: $(pwd)"; return 2
   fi
   if [ -z "$name" ]; then
-    # git's own order for the remote a plain `git push` uses.
+    # git's own order: a plain `git push` reads pushRemote, then pushDefault;
+    # a plain `git fetch` or `git pull` reads neither.
     branch="$(git symbolic-ref --short -q HEAD 2>/dev/null || true)"
-    if [ -n "$branch" ]; then name="$(git config "branch.$branch.pushRemote" 2>/dev/null || true)"; fi
-    [ -n "$name" ] || name="$(git config remote.pushDefault 2>/dev/null || true)"
+    if [ "$url_kind" = push ]; then
+      if [ -n "$branch" ]; then name="$(git config "branch.$branch.pushRemote" 2>/dev/null || true)"; fi
+      [ -n "$name" ] || name="$(git config remote.pushDefault 2>/dev/null || true)"
+    fi
     if [ -z "$name" ] && [ -n "$branch" ]; then name="$(git config "branch.$branch.remote" 2>/dev/null || true)"; fi
     [ -n "$name" ] && [ "$name" != "." ] || name=origin
   fi
@@ -98,10 +101,9 @@ remote_host() {
   else
     url="$(git remote get-url --push "$name" 2>/dev/null)" || { echo "CONFIG-ERROR no git remote named $name"; return 2; }
   fi
-  # Never print credentials embedded in a URL.
-  shown="$(printf '%s' "$url" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@?#]*@#\1#')"
+  # The URL itself is never printed: it can carry credentials.
   case "$url" in
-    file://*) echo "REMOTE $name $shown → local path, not GitHub"; return 4 ;;
+    file://*) echo "REMOTE $name → local path, not GitHub"; return 4 ;;
     *://*)
       case "$url" in ssh://*|git+ssh://*|ssh+git://*) via_ssh=1 ;; esac
       rest="${url#*://}"
@@ -113,20 +115,20 @@ remote_host() {
       esac ;;
     *:*)
       rest="${url%%:*}"
-      case "$rest" in */*) echo "REMOTE $name $shown → local path, not GitHub"; return 4 ;; esac
+      case "$rest" in */*) echo "REMOTE $name → local path, not GitHub"; return 4 ;; esac
       host="${rest##*@}"; via_ssh=1 ;;
-    *) echo "REMOTE $name $shown → local path, not GitHub"; return 4 ;;
+    *) echo "REMOTE $name → local path, not GitHub"; return 4 ;;
   esac
   resolved="$host"
   # Only an ssh transport consults ~/.ssh/config, and only a plain hostname
   # reaches ssh, so a crafted URL cannot pass it an option.
-  if [ "$via_ssh" -eq 1 ] && printf '%s' "$host" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*$' \
-      && command -v ssh >/dev/null 2>&1; then
+  if [ "$via_ssh" -eq 1 ] && [[ $host =~ $re ]] && command -v ssh >/dev/null 2>&1; then
     resolved="$(ssh -G "$host" 2>/dev/null | awk '/^hostname /{print $2; exit}')"
     resolved="${resolved:-$host}"
   fi
-  resolved="$(printf '%s' "$resolved" | tr '[:upper:]' '[:lower:]')"
-  echo "REMOTE $name $shown → host $resolved"
+  # Lowercase, and drop control characters so a crafted host cannot forge a line.
+  resolved="$(printf '%s' "$resolved" | tr '[:upper:]' '[:lower:]' | tr -d '\000-\037\177')"
+  echo "REMOTE $name ($url_kind URL) → host $resolved"
   case "$resolved" in github.com|ssh.github.com) return 0 ;; *) return 4 ;; esac
 }
 
