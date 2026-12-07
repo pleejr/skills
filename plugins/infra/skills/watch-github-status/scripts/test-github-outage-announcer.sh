@@ -180,6 +180,15 @@ n_aff="$(grep -c '  | \*Affected Services' "$log")"
 if [ "$n_aff" = 1 ]; then pass=$((pass+1)); else echo "FAIL: same --thread got $n_aff first replies"; fail=$((fail+1)); fi
 "$A" --stop >/dev/null
 
+# 16e. The same --thread given again over a stale snapshot keeps the thread and posts a fresh first reply.
+fresh; reading major_outage none ""
+"$A" --start --thread 1796671852.403849 >/dev/null; wait_polls 1; "$A" --stop >/dev/null
+touch -t 202612040000 "$work/state/snapshot.json"
+"$A" --start --thread 1796671852.403849 >/dev/null; sleep 1
+n_aff="$(grep -c '  | \*Affected Services' "$log")"
+if [ "$n_aff" = 2 ] && ! grep -q '  | \*GitHub Outage' "$log" && grep -q 'given again with a stale reading' "$log"; then pass=$((pass+1)); else echo "FAIL: same --thread over a stale snapshot: $n_aff first replies"; tail -6 "$log"; fail=$((fail+1)); fi
+"$A" --stop >/dev/null
+
 # 17b. --thread on a clear first reading leaves an earlier unresolved thread in place.
 fresh; reading major_outage none ""
 "$A" --start >/dev/null; wait_polls 1; "$A" --stop >/dev/null

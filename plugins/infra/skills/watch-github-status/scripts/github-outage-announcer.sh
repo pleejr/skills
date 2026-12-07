@@ -260,7 +260,8 @@ notify_operator() {
   log "NOTIFY $1"
   [ -n "$notify_cmd" ] || return 0
   # shellcheck disable=SC2086  # the configured command may carry its own arguments
-  $notify_cmd "github-outage-announcer: $1" >/dev/null 2>&1 9>&- || log "notify command failed: $notify_cmd"
+  # At most 10 s, so a hung command never holds the loop, the lock or a --stop.
+  perl -e 'alarm 10; exec @ARGV or exit 127' $notify_cmd "github-outage-announcer: $1" >/dev/null 2>&1 9>&- || log "notify command failed: $notify_cmd"
 }
 
 # A thread is resumed only while it is current: its snapshot was written within
@@ -419,13 +420,26 @@ def svclabel($labels): if startswith("incident:") then "\"\($labels[.] // .[9:])
 end
 '
 
-resume_checked=0; missing_warned=""; clocks=null
-# --thread naming the thread already stored is a plain resume of it.
+resume_checked=0; missing_warned=""; clocks=null; same_thread=0
+# --thread naming the thread already stored is a resume of it: the thread is
+# kept, and a stale snapshot is dropped so the new outage gets a fresh first reply.
 if [ -n "$thread_arg" ] && [ "$(cat "$thread_file" 2>/dev/null)" = "$channel $thread_arg" ]; then
-  thread_arg=""; resume_checked=1
+  thread_arg=""; same_thread=1
 fi
 adopt_pending=0; [ -n "$thread_arg" ] && adopt_pending=1
- start_epoch="$(date +%s)"; deadline=$((start_epoch + max_hours * 3600)); first=1
+
+# Is the stored thread current? Its last reading (before its first reply, its
+# root post) is under three intervals old, or an incident it tracked is still open.
+thread_current() {
+  local ref age still_open
+  ref="$snap_file"; [ -f "$ref" ] || ref="$thread_file"
+  age=$(( $(date +%s) - $(mtime "$ref") ))
+  [ "$age" -le $((interval * 3)) ] && return 0
+  still_open="$(jq -r --argjson s "$summary" '[.incidents | keys[] as $k | $s.incidents[] | select(.id == $k and .status != "resolved" and .status != "postmortem")] | length' "$snap_file" 2>/dev/null || echo 0)"
+  [ "${still_open:-0}" != 0 ]
+}
+
+start_epoch="$(date +%s)"; deadline=$((start_epoch + max_hours * 3600)); first=1
 
 while [ "$stopping" = 0 ]; do
   if [ "$(date +%s)" -ge "$deadline" ]; then
@@ -443,11 +457,11 @@ while [ "$stopping" = 0 ]; do
   [ -f "$inc_file" ] && tracked="$(jq -R . <"$inc_file" | jq -sc 'map(select(length > 0))')"
   # A thread is resumed only while current (see above).
   # Checked once per process, so this announcer never judges its own new thread stale.
-  if [ "$resume_checked" = 0 ] && [ -z "$thread_arg" ] && [ -f "$thread_file" ]; then
-    ref="$snap_file"; [ -f "$ref" ] || ref="$thread_file"
-    age=$(( $(date +%s) - $(mtime "$ref") ))
-    still_open="$(jq -r --argjson s "$summary" '[.incidents | keys[] as $k | $s.incidents[] | select(.id == $k and .status != "resolved" and .status != "postmortem")] | length' "$snap_file" 2>/dev/null || echo 0)"
-    if [ "$age" -gt $((interval * 3)) ] && [ "${still_open:-0}" = 0 ]; then
+  if [ "$resume_checked" = 0 ] && [ -z "$thread_arg" ] && [ -f "$thread_file" ] && ! thread_current; then
+    if [ "$same_thread" = 1 ]; then
+      log "thread $(cat "$thread_file") given again with a stale reading — it gets a fresh first reply"
+      rm -f "$snap_file"
+    else
       log "previous thread $(cat "$thread_file") is stale — a new outage gets a new thread"
       rm -f "$thread_file" "$snap_file"
     fi
@@ -492,7 +506,9 @@ while [ "$stopping" = 0 ]; do
       report "NOTHING-TO-ANNOUNCE the watched components read clear; nothing was posted"; exit 0
     fi
     if [ -f "$thread_file" ]; then
-      notify_operator "thread $(cat "$thread_file") was left unresolved; continuing the announcement in $channel $thread_arg"
+      if thread_current; then
+        notify_operator "thread $(cat "$thread_file") was left unresolved; continuing the announcement in $channel $thread_arg"
+      else log "replacing stale thread $(cat "$thread_file") with $channel $thread_arg"; fi
     fi
     echo "$channel $thread_arg" >"$thread_file"; rm -f "$snap_file"; adopt_pending=0
   fi
@@ -508,12 +524,15 @@ while [ "$stopping" = 0 ]; do
 
   if [ -n "$text" ]; then
     if post "$thread_ch" "$text" "$thread_ts" >/dev/null; then
-      post_fails=0; save_snapshot
+      post_fails=0; save_snapshot; clocks=null
       log "POSTED $(head -n 1 <<<"$text")"
     else
       rc=$?
       # Nothing recorded, so the same change posts next poll; keep the outage clocks meanwhile.
-      [ "$prev" = null ] && clocks="$(jq -c '.snapshot | {down, first, last, total, labels}' <<<"$decision")"
+      if [ "$prev" = null ]; then
+        clocks="$(jq -c '.snapshot | {down, first, last, total, labels}' <<<"$decision")"
+        touch "$thread_file"   # the root stays current while its first reply keeps failing
+      fi
       post_failed "$rc"; nap "$interval"; continue
     fi
   else
