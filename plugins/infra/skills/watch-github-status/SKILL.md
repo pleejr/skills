@@ -41,7 +41,7 @@ Each reading line starts with the local time (argument and tool errors print wit
 |------|-----------|
 | `--start [--thread TS [--channel C]] [--incident ID]...` | Hands the work to a detached process in its own session and returns within 10 seconds with one line: `STARTED`, `DEFERRED` (an announcer already owns the thread; this call posts nothing), `NOTHING-TO-ANNOUNCE` (the first poll read clear), `CONFIG-ERROR` or `START-FAILED` |
 | `--status` | Prints `RUNNING pid=…` or `NOT-RUNNING`, the thread, and the last log lines |
-| `--stop` | Stops the running announcer without posting; the thread stays open. The next `--start` resumes it while it is current — its last reading is under three poll intervals old, or an incident it tracked is still open — and otherwise a new outage gets a new thread |
+| `--stop` | Stops the running announcer, finishing any post already in flight, and waits for it to exit (`STOPPED`; `STOPPING` or `STOP-FAILED` exit 3); the thread stays open. The next `--start` resumes it while it is current — its last reading (before its first reply, its root post) is under three poll intervals old, or an incident it tracked is still open — and otherwise a new outage gets a new thread |
 
 The detached process posts as the `devops_agent` bot (token from `SLACK_BOT_TOKEN`, else the keychain item `claude-slack-bot-token`) to `GITHUB_OUTAGE_SLACK_CHANNEL` in `skill-config.env`; with no channel set it prints `CONFIG-ERROR` and posts nothing. It reads summary.json every 5 minutes (`GITHUB_OUTAGE_INTERVAL`, minimum 60 seconds) against the core component list, not the session's narrowed one, and posts:
 
@@ -114,5 +114,5 @@ On `FETCH-FAILED`, note it; a single failure is noise, three in a row means the 
 
 ## Boundaries
 
-- The session itself is read-only: it reads a public status page and never posts to Slack, files tickets or retries work on its own — resuming in step 4 is ordinary work under the usual rules. The only post is the announcer's, to the configured channel (or the channel of a thread given with `--thread`), and only after a confirmed outage.
+- The session itself is read-only: it reads a public status page and never posts to Slack, files tickets or retries work on its own — resuming in step 4 is ordinary work under the usual rules. The only post is the announcer's, to the configured channel (or the one given with `--channel`), and only after a confirmed outage.
 - A clear githubstatus.com reading is evidence about GitHub's public services only; it says nothing about the organisation's own runners, tokens or network path.

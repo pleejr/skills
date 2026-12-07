@@ -22,13 +22,14 @@
 # Modes:
 #   --start [--thread TS [--channel C]] [--incident ID]...  start (or defer to) the announcer
 #   --status                                  print the owner, thread and last log lines
-#   --stop                                    stop the running announcer; posts nothing
+#   --stop                                    stop the running announcer; prints STOPPED, or
+#                                             STOPPING / STOP-FAILED with exit 3
 #   --run                                     the loop itself (started by --start)
 #
 # --start prints one line: STARTED (posted or posting), DEFERRED (another
 # announcer owns the thread), NOTHING-TO-ANNOUNCE (the first poll read clear),
 # CONFIG-ERROR, or START-FAILED.
-# Exit: 0 started, deferred, nothing to announce, stopped · 2 config error · 3 could not start
+# Exit: 0 started, deferred, nothing to announce, stopped · 2 config error · 3 could not start, or --stop could not confirm the exit
 #
 # Config resolves flag → env → skill-config.env in ${CLAUDE_CONFIG_DIR:-~/.claude}:
 #   GITHUB_OUTAGE_SLACK_CHANNEL  channel ID to post in (required; no default)
@@ -40,6 +41,7 @@
 #                                announcer gives up or cannot post; for the operator, never the channel
 # Slack token: $SLACK_BOT_TOKEN, else the login keychain item claude-slack-bot-token.
 # GITHUB_OUTAGE_DRY_RUN=1 prints each post to the log instead of sending it and reads no token.
+# GITHUB_OUTAGE_TEST_FAIL_FIRST_REPLY=1 (tests only, dry run only) fails the first reply once.
 set -uo pipefail
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
@@ -167,7 +169,7 @@ if [ "$mode" = status ]; then
 fi
 if [ "$mode" = stop ]; then
   if pid="$(owner_pid)"; then
-    kill "$pid" || exit 3
+    kill "$pid" || { echo "STOP-FAILED cannot signal pid=$pid"; exit 3; }
     # Wait out a fetch or post in flight (each under 30 s), so a --start right
     # after this never defers to an announcer that is about to exit.
     for _ in $(seq 1 70); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
@@ -263,10 +265,9 @@ notify_operator() {
 
 # A thread is resumed only while it is current: its snapshot was written within
 # three intervals, or an incident it tracks is still open. Otherwise a new
-# outage gets a new thread. --thread always names the thread to use.
-if [ -n "$thread_arg" ]; then
-  echo "$channel $thread_arg" >"$thread_file"; rm -f "$snap_file"
-fi
+# outage gets a new thread. --thread names the thread to use; it replaces the
+# current one only once there is something to post, so a clear first reading
+# leaves an earlier unresolved thread to be resumed.
 
 dry_seq=0; post_fails=0; decide_fails=0; fetch_fails=0
 # post CHANNEL TEXT [THREAD_TS] — prints the new message ts; 1 on a retryable
@@ -429,6 +430,7 @@ while [ "$stopping" = 0 ]; do
     nap "$interval"; continue
   fi
   fetch_fails=0
+  [ "$stopping" = 1 ] && break
   tracked='[]'
   [ -f "$inc_file" ] && tracked="$(jq -R . <"$inc_file" | jq -sc 'map(select(length > 0))')"
   # A thread is resumed only while current (see above).
@@ -444,7 +446,8 @@ while [ "$stopping" = 0 ]; do
   fi
   resume_checked=1
   prev=null
-  if [ -f "$snap_file" ]; then
+  # Before the first reply into a --thread, the old snapshot is not this thread's.
+  if [ -f "$snap_file" ] && { [ -z "$thread_arg" ] || [ "$first" = 0 ]; }; then
     if jq -e . "$snap_file" >/dev/null 2>&1; then
       prev="$(cat "$snap_file")"
       # Incidents in the previous reading stay tracked until they resolve, even if their tag changes.
@@ -471,12 +474,16 @@ while [ "$stopping" = 0 ]; do
   clear="$(jq -r '.clear' <<<"$decision")"
   text="$(jq -r '.text' <<<"$decision")"
 
-  # Nothing to announce on a clear first reading, even into a given --thread.
-  if [ "$first" = 1 ] && [ "$clear" = true ] && [ "$prev" = null ]; then
-    [ -n "$thread_arg" ] && rm -f "$thread_file"
+  # A --thread on a clear first reading: nothing to announce, nothing touched.
+  # (The announcer's own root, once posted, always gets its replies.)
+  if [ -n "$thread_arg" ] && [ "$first" = 1 ] && [ "$clear" = true ]; then
     log "NOTHING-TO-ANNOUNCE watched components are clear"
     report "NOTHING-TO-ANNOUNCE the watched components read clear; nothing was posted"; exit 0
   fi
+  if [ -n "$thread_arg" ] && [ "$first" = 1 ]; then
+    echo "$channel $thread_arg" >"$thread_file"; rm -f "$snap_file"
+  fi
+  [ "$stopping" = 1 ] && break   # a --stop during the fetch: post nothing more
   if [ ! -f "$thread_file" ]; then
     if [ "$clear" = true ]; then
       log "NOTHING-TO-ANNOUNCE watched components are clear"

@@ -155,6 +155,20 @@ n_root="$(grep -c '  | \*GitHub Outage' "$log")"
 if [ "$n_root" = 1 ] && grep -q '  | \*Affected Services' "$log"; then pass=$((pass+1)); else echo "FAIL: failed first reply: $n_root roots"; tail -8 "$log"; fail=$((fail+1)); fi
 "$A" --stop >/dev/null
 
+# 16b. A failed first reply followed by a clear reading still closes the announcer's own thread.
+fresh; reading major_outage none ""
+GITHUB_OUTAGE_TEST_FAIL_FIRST_REPLY=1 "$A" --start >/dev/null
+for _ in $(seq 1 20); do grep -q 'POST-FAILED test' "$log" && break; sleep 0.2; done
+reading operational none ""; sleep 3
+if grep -q 'RESOLVED — announcer finished' "$log" && grep -q '  | \*Timeline:\*' "$log"; then pass=$((pass+1)); else echo "FAIL: own thread orphaned after a failed first reply"; tail -8 "$log"; fail=$((fail+1)); fi
+
+# 17b. --thread on a clear first reading leaves an earlier unresolved thread in place.
+fresh; reading major_outage none ""
+"$A" --start >/dev/null; wait_polls 1; "$A" --stop >/dev/null
+reading operational none ""
+"$A" --start --thread 1796671852.403849 >/dev/null
+if grep -q '0000000000.000001' "$work/state/thread" 2>/dev/null; then pass=$((pass+1)); else echo "FAIL: --thread on a clear reading dropped the earlier thread"; fail=$((fail+1)); fi
+
 # 17. --thread on a clear first reading posts nothing.
 fresh; reading operational none ""
 out="$("$A" --start --thread 1796671852.403849)"
