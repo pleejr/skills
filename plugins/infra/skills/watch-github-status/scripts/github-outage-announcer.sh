@@ -62,7 +62,7 @@ usage: github-outage-announcer --start [--thread TS [--channel C]] [--incident I
   --incident  also track this githubstatus.com incident id (an incident that names no component)
   --channel, --components, --interval  override the config values
   --status    print the running announcer, its thread and its last log lines
-  --stop      stop the running announcer without posting
+  --stop      stop the running announcer, finishing any post in flight; posts nothing new
 EOF
 }
 
@@ -170,9 +170,9 @@ fi
 if [ "$mode" = stop ]; then
   if pid="$(owner_pid)"; then
     kill "$pid" || { echo "STOP-FAILED cannot signal pid=$pid"; exit 3; }
-    # Wait out a fetch or post in flight (each under 30 s), so a --start right
+    # Wait out a post in flight (a root and its first reply, each under 30 s), so a --start right
     # after this never defers to an announcer that is about to exit.
-    for _ in $(seq 1 70); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+    for _ in $(seq 1 130); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
     if kill -0 "$pid" 2>/dev/null; then echo "STOPPING pid=$pid has not exited yet"; exit 3; fi
     echo "STOPPED pid=$pid — the thread stays open; the next --start resumes it while it is current"
   else echo "NOT-RUNNING"; fi
@@ -357,8 +357,10 @@ def svclabel($labels): if startswith("incident:") then "\"\($labels[.] // .[9:])
 # operational or an open incident names it, from the earlier of the component
 # change and the incident start; an incident that names no service is timed
 # under its own name. "down" holds open periods, "total" closed seconds.
-| (($p.labels // {}) + ([$incs | to_entries[] | {key: "incident:\(.key)", value: .value.name}] | from_entries)) as $labels
-| ($p.down // {}) as $pd | ($p.total // {}) as $pt | ($p.first // {}) as $pf | ($p.last // {}) as $pl
+| (($p.labels // $c.labels // {}) + ([$incs | to_entries[] | {key: "incident:\(.key)", value: .value.name}] | from_entries)) as $labels
+# Before the first successful reply, $c carries the clocks of readings whose post failed.
+| ($p.down // $c.down // {}) as $pd | ($p.total // $c.total // {}) as $pt
+| ($p.first // $c.first // {}) as $pf | ($p.last // $c.last // {}) as $pl
 | def since($x): ($x | if . == null then $nowe else (epoch | if . > $nowe then $nowe else . end) end);
   ([$comps | to_entries[] | select(.value != "operational") | {key, value: since($cupd[.key])}]
    + [$incs | to_entries[] | .key as $id | .value | since(.start) as $st
@@ -417,7 +419,13 @@ def svclabel($labels): if startswith("incident:") then "\"\($labels[.] // .[9:])
 end
 '
 
-resume_checked=0; missing_warned=""; start_epoch="$(date +%s)"; deadline=$((start_epoch + max_hours * 3600)); first=1
+resume_checked=0; missing_warned=""; clocks=null
+# --thread naming the thread already stored is a plain resume of it.
+if [ -n "$thread_arg" ] && [ "$(cat "$thread_file" 2>/dev/null)" = "$channel $thread_arg" ]; then
+  thread_arg=""; resume_checked=1
+fi
+adopt_pending=0; [ -n "$thread_arg" ] && adopt_pending=1
+ start_epoch="$(date +%s)"; deadline=$((start_epoch + max_hours * 3600)); first=1
 
 while [ "$stopping" = 0 ]; do
   if [ "$(date +%s)" -ge "$deadline" ]; then
@@ -446,8 +454,8 @@ while [ "$stopping" = 0 ]; do
   fi
   resume_checked=1
   prev=null
-  # Before the first reply into a --thread, the old snapshot is not this thread's.
-  if [ -f "$snap_file" ] && { [ -z "$thread_arg" ] || [ "$first" = 0 ]; }; then
+  # Until a --thread is adopted, the stored snapshot belongs to another thread.
+  if [ -f "$snap_file" ] && [ "$adopt_pending" = 0 ]; then
     if jq -e . "$snap_file" >/dev/null 2>&1; then
       prev="$(cat "$snap_file")"
       # Incidents in the previous reading stay tracked until they resolve, even if their tag changes.
@@ -456,7 +464,7 @@ while [ "$stopping" = 0 ]; do
       log "snapshot unreadable — discarded"; rm -f "$snap_file"
     fi
   fi
-  if ! decision="$(jq -n --argjson s "$summary" --argjson p "$prev" --argjson tracked "$tracked" \
+  if ! decision="$(jq -n --argjson s "$summary" --argjson p "$prev" --argjson c "$clocks" --argjson tracked "$tracked" \
       --arg core "$components" --arg nowhm "$(date +%H:%M)" --argjson nowe "$(date +%s)" --arg tzl "$(date +%Z)" --argjson isfirst "$([ "$first" = 1 ] && echo true || echo false)" "$DECIDE")"; then
     decide_fails=$((decide_fails + 1)); log "DECIDE-FAILED ${decision:0:300}"
     if [ "$first" = 1 ]; then report "START-FAILED the first reading could not be processed — see $log"; exit 3; fi
@@ -474,16 +482,20 @@ while [ "$stopping" = 0 ]; do
   clear="$(jq -r '.clear' <<<"$decision")"
   text="$(jq -r '.text' <<<"$decision")"
 
-  # A --thread on a clear first reading: nothing to announce, nothing touched.
-  # (The announcer's own root, once posted, always gets its replies.)
-  if [ -n "$thread_arg" ] && [ "$first" = 1 ] && [ "$clear" = true ]; then
-    log "NOTHING-TO-ANNOUNCE watched components are clear"
-    report "NOTHING-TO-ANNOUNCE the watched components read clear; nothing was posted"; exit 0
+  [ "$stopping" = 1 ] && break   # a --stop during the fetch or decide: change nothing more
+  # A --thread is adopted on the first reading that is not clear; a clear one
+  # leaves everything as it was. Once adopted (or for the announcer's own root,
+  # once posted) the thread always gets its replies through to Resolved.
+  if [ "$adopt_pending" = 1 ]; then
+    if [ "$clear" = true ]; then
+      log "NOTHING-TO-ANNOUNCE watched components are clear"
+      report "NOTHING-TO-ANNOUNCE the watched components read clear; nothing was posted"; exit 0
+    fi
+    if [ -f "$thread_file" ]; then
+      notify_operator "thread $(cat "$thread_file") was left unresolved; continuing the announcement in $channel $thread_arg"
+    fi
+    echo "$channel $thread_arg" >"$thread_file"; rm -f "$snap_file"; adopt_pending=0
   fi
-  if [ -n "$thread_arg" ] && [ "$first" = 1 ]; then
-    echo "$channel $thread_arg" >"$thread_file"; rm -f "$snap_file"
-  fi
-  [ "$stopping" = 1 ] && break   # a --stop during the fetch: post nothing more
   if [ ! -f "$thread_file" ]; then
     if [ "$clear" = true ]; then
       log "NOTHING-TO-ANNOUNCE watched components are clear"
@@ -499,7 +511,10 @@ while [ "$stopping" = 0 ]; do
       post_fails=0; save_snapshot
       log "POSTED $(head -n 1 <<<"$text")"
     else
-      post_failed $?; nap "$interval"; continue   # nothing recorded, so the same change posts next poll
+      rc=$?
+      # Nothing recorded, so the same change posts next poll; keep the outage clocks meanwhile.
+      [ "$prev" = null ] && clocks="$(jq -c '.snapshot | {down, first, last, total, labels}' <<<"$decision")"
+      post_failed "$rc"; nap "$interval"; continue
     fi
   else
     save_snapshot   # keeps the outage clocks current

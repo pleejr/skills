@@ -155,12 +155,30 @@ n_root="$(grep -c '  | \*GitHub Outage' "$log")"
 if [ "$n_root" = 1 ] && grep -q '  | \*Affected Services' "$log"; then pass=$((pass+1)); else echo "FAIL: failed first reply: $n_root roots"; tail -8 "$log"; fail=$((fail+1)); fi
 "$A" --stop >/dev/null
 
-# 16b. A failed first reply followed by a clear reading still closes the announcer's own thread.
+# 16b. A failed first reply followed by a clear reading still closes the announcer's own thread,
+# with the outage time kept. The start runs in the background so the fixture turns clear first.
 fresh; reading major_outage none ""
-GITHUB_OUTAGE_TEST_FAIL_FIRST_REPLY=1 "$A" --start >/dev/null
-for _ in $(seq 1 20); do grep -q 'POST-FAILED test' "$log" && break; sleep 0.2; done
-reading operational none ""; sleep 3
-if grep -q 'RESOLVED — announcer finished' "$log" && grep -q '  | \*Timeline:\*' "$log"; then pass=$((pass+1)); else echo "FAIL: own thread orphaned after a failed first reply"; tail -8 "$log"; fail=$((fail+1)); fi
+GITHUB_OUTAGE_INTERVAL=2 GITHUB_OUTAGE_TEST_FAIL_FIRST_REPLY=1 "$A" --start >/dev/null &
+for _ in $(seq 1 40); do grep -q 'POST-FAILED test' "$log" && break; sleep 0.1; done
+reading operational none ""; wait; sleep 3
+if grep -q 'RESOLVED — announcer finished' "$log" && grep -q '  | \*Timeline:\*' "$log" && ! grep -q '  | \*Affected Services' "$log"; then pass=$((pass+1)); else echo "FAIL: own thread orphaned after a failed first reply"; tail -8 "$log"; fail=$((fail+1)); fi
+# shellcheck disable=SC2016  # literal backticks
+check "outage time kept across a failed first reply" ' • `Actions` — '
+
+# 16c. The same with an adopted --thread: the adopted thread gets its Resolved.
+fresh; reading major_outage none ""
+GITHUB_OUTAGE_INTERVAL=2 GITHUB_OUTAGE_TEST_FAIL_FIRST_REPLY=1 "$A" --start --thread 1796671852.403849 >/dev/null &
+for _ in $(seq 1 40); do grep -q 'POST-FAILED test' "$log" && break; sleep 0.1; done
+reading operational none ""; wait; sleep 3
+if grep -q 'RESOLVED — announcer finished' "$log" && grep -q 'reply-to=1796671852.403849' "$log"; then pass=$((pass+1)); else echo "FAIL: adopted thread orphaned after a failed first reply"; tail -8 "$log"; fail=$((fail+1)); fi
+
+# 16d. Giving the same --thread again after a stop resumes it: no second first reply.
+fresh; reading major_outage none ""
+"$A" --start --thread 1796671852.403849 >/dev/null; wait_polls 1; "$A" --stop >/dev/null
+"$A" --start --thread 1796671852.403849 >/dev/null; sleep 2.5
+n_aff="$(grep -c '  | \*Affected Services' "$log")"
+if [ "$n_aff" = 1 ]; then pass=$((pass+1)); else echo "FAIL: same --thread got $n_aff first replies"; fail=$((fail+1)); fi
+"$A" --stop >/dev/null
 
 # 17b. --thread on a clear first reading leaves an earlier unresolved thread in place.
 fresh; reading major_outage none ""
