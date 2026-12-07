@@ -114,5 +114,5 @@ On `FETCH-FAILED`, note it; a single failure is noise, three in a row means the 
 
 ## Boundaries
 
-- The session itself is read-only: it reads a public status page and never posts to Slack, files tickets or retries work on its own — resuming in step 4 is ordinary work under the usual rules. The only post is the announcer's, to the one configured channel, and only after a confirmed outage.
+- The session itself is read-only: it reads a public status page and never posts to Slack, files tickets or retries work on its own — resuming in step 4 is ordinary work under the usual rules. The only post is the announcer's, to the configured channel (or the channel of a thread given with `--thread`), and only after a confirmed outage.
 - A clear githubstatus.com reading is evidence about GitHub's public services only; it says nothing about the organisation's own runners, tokens or network path.

@@ -167,7 +167,12 @@ if [ "$mode" = status ]; then
 fi
 if [ "$mode" = stop ]; then
   if pid="$(owner_pid)"; then
-    kill "$pid" && echo "STOPPED pid=$pid — the thread stays open; the next --start resumes it while it is current"
+    kill "$pid" || exit 3
+    # Wait out a fetch or post in flight (each under 30 s), so a --start right
+    # after this never defers to an announcer that is about to exit.
+    for _ in $(seq 1 70); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+    if kill -0 "$pid" 2>/dev/null; then echo "STOPPING pid=$pid has not exited yet"; exit 3; fi
+    echo "STOPPED pid=$pid — the thread stays open; the next --start resumes it while it is current"
   else echo "NOT-RUNNING"; fi
   exit 0
 fi
@@ -207,7 +212,8 @@ if [ "$mode" = start ]; then
   # Wait at most 10 s for the first outcome; the announcer carries on regardless.
   for _ in $(seq 1 20); do
     if [ -s "$outcome" ]; then
-      line="$(cat "$outcome")"; rm -f "$outcome"; echo "$line"; exit 0
+      line="$(cat "$outcome")"; rm -f "$outcome"; echo "$line"
+      case "$line" in CONFIG-ERROR*) exit 2 ;; START-FAILED*) exit 3 ;; *) exit 0 ;; esac
     fi
     sleep 0.5
   done
@@ -218,6 +224,7 @@ fi
 
 # ---------------------------------------------------------------- --run
 outcome="$state_dir/outcome.${nonce:-none}"
+find "$state_dir" -maxdepth 1 -name 'outcome.*' -mmin +1 -delete 2>/dev/null   # left by a --start that gave up waiting
 report() { [ -n "$nonce" ] && printf '%s\n' "$1" >"$outcome"; }
 
 # Take the lock: an exclusive flock on fd 9, held for this process's life and
@@ -235,7 +242,11 @@ trap 'release' EXIT
 # TERM only sets a flag (and ends the current nap): a post and its snapshot
 # write are never split, so a resume cannot repeat a post.
 trap 'stopping=1; [ -n "$napper" ] && kill "$napper" 2>/dev/null' TERM INT HUP
-nap() { [ "$stopping" = 1 ] && return; sleep "$1" 9>&- & napper=$!; wait "$napper" 2>/dev/null; napper=""; }
+nap() {
+  sleep "$1" 9>&- & napper=$!
+  [ "$stopping" = 1 ] && kill "$napper" 2>/dev/null   # a TERM that landed before napper was set
+  wait "$napper" 2>/dev/null; napper=""
+}
 log "announcer started pid=$$ channel=$channel interval=${interval}s components=$components"
 
 if [ "$dry_run" != 1 ]; then
@@ -263,6 +274,10 @@ dry_seq=0; post_fails=0; decide_fails=0; fetch_fails=0
 post() {
   local ch="$1" text="$2" parent="${3:-}" body out err
   if [ "$dry_run" = 1 ]; then
+    # Test hook: fail the first reply once, as a retryable error would.
+    if [ -n "${GITHUB_OUTAGE_TEST_FAIL_FIRST_REPLY:-}" ] && [ -n "$parent" ] && [ ! -e "$state_dir/.failed-once" ]; then
+      : >"$state_dir/.failed-once"; log "POST-FAILED test: simulated retryable failure"; return 1
+    fi
     dry_seq=$((dry_seq + 1))
     printf 'DRY-RUN %s\n' "${parent:+reply-to=$parent}" | sed 's/ $//; s/^DRY-RUN$/DRY-RUN root/' >&2
     printf '%s\n' "$text" | sed 's/^/  | /' >&2
@@ -401,7 +416,7 @@ def svclabel($labels): if startswith("incident:") then "\"\($labels[.] // .[9:])
 end
 '
 
-missing_warned=""; start_epoch="$(date +%s)"; deadline=$((start_epoch + max_hours * 3600)); first=1
+resume_checked=0; missing_warned=""; start_epoch="$(date +%s)"; deadline=$((start_epoch + max_hours * 3600)); first=1
 
 while [ "$stopping" = 0 ]; do
   if [ "$(date +%s)" -ge "$deadline" ]; then
@@ -417,14 +432,17 @@ while [ "$stopping" = 0 ]; do
   tracked='[]'
   [ -f "$inc_file" ] && tracked="$(jq -R . <"$inc_file" | jq -sc 'map(select(length > 0))')"
   # A thread is resumed only while current (see above).
-  if [ "$first" = 1 ] && [ -z "$thread_arg" ] && [ -f "$thread_file" ]; then
-    age=$(( $(date +%s) - $(mtime "$snap_file") ))
+  # Checked once per process, so this announcer never judges its own new thread stale.
+  if [ "$resume_checked" = 0 ] && [ -z "$thread_arg" ] && [ -f "$thread_file" ]; then
+    ref="$snap_file"; [ -f "$ref" ] || ref="$thread_file"
+    age=$(( $(date +%s) - $(mtime "$ref") ))
     still_open="$(jq -r --argjson s "$summary" '[.incidents | keys[] as $k | $s.incidents[] | select(.id == $k and .status != "resolved" and .status != "postmortem")] | length' "$snap_file" 2>/dev/null || echo 0)"
     if [ "$age" -gt $((interval * 3)) ] && [ "${still_open:-0}" = 0 ]; then
       log "previous thread $(cat "$thread_file") is stale — a new outage gets a new thread"
       rm -f "$thread_file" "$snap_file"
     fi
   fi
+  resume_checked=1
   prev=null
   if [ -f "$snap_file" ]; then
     if jq -e . "$snap_file" >/dev/null 2>&1; then
@@ -453,6 +471,12 @@ while [ "$stopping" = 0 ]; do
   clear="$(jq -r '.clear' <<<"$decision")"
   text="$(jq -r '.text' <<<"$decision")"
 
+  # Nothing to announce on a clear first reading, even into a given --thread.
+  if [ "$first" = 1 ] && [ "$clear" = true ] && [ "$prev" = null ]; then
+    [ -n "$thread_arg" ] && rm -f "$thread_file"
+    log "NOTHING-TO-ANNOUNCE watched components are clear"
+    report "NOTHING-TO-ANNOUNCE the watched components read clear; nothing was posted"; exit 0
+  fi
   if [ ! -f "$thread_file" ]; then
     if [ "$clear" = true ]; then
       log "NOTHING-TO-ANNOUNCE watched components are clear"

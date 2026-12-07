@@ -148,6 +148,24 @@ touch -t 202612010000 "$work/state/snapshot.json"
 check "stale thread replaced" "is stale — a new outage gets a new thread"
 check "stale thread gets a new root" "GitHub Outage"
 
+# 16. A failed first reply does not lead to a second root (simulated: the first post of a reply fails once).
+fresh; reading major_outage none ""
+GITHUB_OUTAGE_TEST_FAIL_FIRST_REPLY=1 "$A" --start >/dev/null; sleep 3.5
+n_root="$(grep -c '  | \*GitHub Outage' "$log")"
+if [ "$n_root" = 1 ] && grep -q '  | \*Affected Services' "$log"; then pass=$((pass+1)); else echo "FAIL: failed first reply: $n_root roots"; tail -8 "$log"; fail=$((fail+1)); fi
+"$A" --stop >/dev/null
+
+# 17. --thread on a clear first reading posts nothing.
+fresh; reading operational none ""
+out="$("$A" --start --thread 1796671852.403849)"
+case "$out" in NOTHING-TO-ANNOUNCE*) pass=$((pass+1)) ;; *) echo "FAIL: clear --thread said: $out"; fail=$((fail+1)) ;; esac
+grep -q DRY-RUN "$log" && { echo "FAIL: clear --thread posted"; fail=$((fail+1)); }
+
+# 18. --start exits 2 on a CONFIG-ERROR from the run.
+fresh; reading major_outage none ""
+"$A" --start --components 'Git Operations,Nope' >/dev/null; rc=$?
+if [ "$rc" = 2 ]; then pass=$((pass+1)); else echo "FAIL: config error exit $rc"; fail=$((fail+1)); fi
+
 # 15. Zero-padded and zero max hours.
 out="$(GITHUB_OUTAGE_MAX_HOURS=00 "$A" --start)"; case "$out" in CONFIG-ERROR*) pass=$((pass+1)) ;; *) echo "FAIL: max hours 00: $out"; fail=$((fail+1)) ;; esac
 fresh; reading major_outage none ""
