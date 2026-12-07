@@ -37,7 +37,8 @@
 #   GITHUB_OUTAGE_INTERVAL       seconds between polls (default 300, minimum 60)
 #   GITHUB_OUTAGE_MAX_HOURS      give up after this long (default 48)
 #   GITHUB_OUTAGE_TZ             time zone for timestamps (else USER_TIMEZONE, else local)
-#   GITHUB_OUTAGE_NOTIFY_CMD     command taking one text argument, run when the
+#   GITHUB_OUTAGE_NOTIFY_CMD     absolute path plus space-separated arguments (no quoting,
+#                                no ~), given one more text argument; run when the
 #                                announcer gives up or cannot post; for the operator, never the channel
 # Slack token: $SLACK_BOT_TOKEN, else the login keychain item claude-slack-bot-token.
 # GITHUB_OUTAGE_DRY_RUN=1 prints each post to the log instead of sending it and reads no token.
@@ -264,7 +265,7 @@ notify_operator() {
   # At most 10 s for the command and everything it starts (its own process
   # group is killed), so a hung command never holds the loop or a --stop.
   perl -e '$p = fork // exit 127; if (!$p) { setpgrp; exec @ARGV or exit 127 }
-    $SIG{ALRM} = sub { kill KILL => -$p; exit 124 }; alarm 10; waitpid $p, 0; exit $? >> 8' $notify_cmd "github-outage-announcer: $1" >/dev/null 2>&1 9>&- || log "notify command failed: $notify_cmd"
+    $SIG{ALRM} = sub { kill KILL => -$p; exit 124 }; alarm 10; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' $notify_cmd "github-outage-announcer: $1" >/dev/null 2>&1 9>&- || log "notify command failed: $notify_cmd"
 }
 
 # A thread is resumed only while it is current: its snapshot was written within
@@ -519,10 +520,11 @@ while [ "$stopping" = 0 ]; do
     echo "$channel $thread_arg" >"$thread_file"; rm -f "$snap_file" "$clocks_file"; clocks=null; adopt_pending=0
   fi
   # A stale thread given again on a clear reading: no fresh outage to report.
-  if [ "$fresh_resume" = 1 ] && [ "$first" = 1 ] && [ "$clear" = true ]; then
+  if [ "$fresh_resume" = 1 ] && [ "$clear" = true ]; then
     log "NOTHING-TO-ANNOUNCE watched components are clear"
     report "NOTHING-TO-ANNOUNCE the watched components read clear; nothing was posted"; exit 0
   fi
+  fresh_resume=0   # the first reading only; after that the thread is carried through to Resolved
   if [ ! -f "$thread_file" ]; then
     if [ "$clear" = true ]; then
       log "NOTHING-TO-ANNOUNCE watched components are clear"
@@ -544,7 +546,8 @@ while [ "$stopping" = 0 ]; do
         clocks="$(jq -c '.snapshot | {down, first, last, total, labels}' <<<"$decision")"
         printf '%s\n' "$clocks" >"$clocks_file.tmp" && mv -f "$clocks_file.tmp" "$clocks_file"
         # The root stays current while its first reply keeps failing for a reason that can pass.
-        [ "$rc" -ne 4 ] && touch "$thread_file"
+        # A permanent refusal leaves the thread unusable: forget it, so the next start posts a new root.
+        if [ "$rc" -ne 4 ]; then touch "$thread_file"; else rm -f "$thread_file" "$clocks_file"; fi
       fi
       post_failed "$rc"; nap "$interval"; continue
     fi

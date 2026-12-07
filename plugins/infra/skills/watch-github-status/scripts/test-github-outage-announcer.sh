@@ -198,6 +198,16 @@ out="$("$A" --start --thread 1796671852.403849)"
 case "$out" in NOTHING-TO-ANNOUNCE*) pass=$((pass+1)) ;; *) echo "FAIL: stale same --thread on a clear reading said: $out"; fail=$((fail+1)) ;; esac
 grep -q DRY-RUN "$log" && { echo "FAIL: stale same --thread on a clear reading posted"; fail=$((fail+1)); }
 
+# 16h. A stale same --thread whose first reply fails, then a clear reading: the thread still gets its closing reply.
+fresh; reading major_outage none ""
+"$A" --start --thread 1796671852.403849 >/dev/null; wait_polls 1; "$A" --stop >/dev/null
+backdate "$work/state/snapshot.json" 3; : >"$log"
+GITHUB_OUTAGE_INTERVAL=2 GITHUB_OUTAGE_TEST_FAIL_FIRST_REPLY=1 "$A" --start --thread 1796671852.403849 >/dev/null &
+for _ in $(seq 1 40); do grep -q 'POST-FAILED test' "$log" && break; sleep 0.1; done
+reading operational none ""; wait; sleep 3
+# shellcheck disable=SC2016  # literal backticks
+if grep -q 'RESOLVED — announcer finished' "$log" && grep -q ' • `Actions` — ' "$log" && [ ! -f "$work/state/clocks.json" ]; then pass=$((pass+1)); else echo "FAIL: stale same --thread after a failed first reply"; tail -6 "$log"; fail=$((fail+1)); fi
+
 # 16g. A restart after a failed first reply keeps the outage time.
 fresh; reading major_outage none ""
 GITHUB_OUTAGE_INTERVAL=60 GITHUB_OUTAGE_TEST_FAIL_FIRST_REPLY=1 "$A" --start >/dev/null &
