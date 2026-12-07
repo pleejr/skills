@@ -85,6 +85,7 @@ grep -q 'GitHub Outage' "$log" && { echo "FAIL: adopted thread got a new root"; 
 
 # Each case below starts from empty state.
 fresh() { "$A" --stop >/dev/null 2>&1; sleep 0.3; rm -rf "$work/state"; mkdir -p "$work/state"; : >"$log"; }
+backdate() { perl -e '$t = time - 86400 * $ARGV[1]; utime $t, $t, $ARGV[0]' "$1" "$2"; }   # FILE DAYS
 raw() { printf '%s' "$1" >"$fixture.tmp" && mv "$fixture.tmp" "$fixture"; }
 COMPS='[{"name":"Git Operations","status":"operational"},{"name":"API Requests","status":"operational"},{"name":"Pull Requests","status":"operational"},{"name":"Actions","status":"operational"},{"name":"Webhooks","status":"operational"},{"name":"Packages","status":"operational"}]'
 
@@ -143,7 +144,7 @@ if [[ "$("$A" --status)" == RUNNING* ]]; then pass=$((pass+1)); else echo "FAIL:
 # 14. A stopped announcer's old thread is not reused for a later outage.
 fresh; reading major_outage none ""
 "$A" --start >/dev/null; wait_polls 1; "$A" --stop >/dev/null; sleep 0.5
-touch -t 202612010000 "$work/state/snapshot.json"
+backdate "$work/state/snapshot.json" 6
 : >"$log"; "$A" --start >/dev/null; wait_polls 1
 check "stale thread replaced" "is stale — a new outage gets a new thread"
 check "stale thread gets a new root" "GitHub Outage"
@@ -183,11 +184,28 @@ if [ "$n_aff" = 1 ]; then pass=$((pass+1)); else echo "FAIL: same --thread got $
 # 16e. The same --thread given again over a stale snapshot keeps the thread and posts a fresh first reply.
 fresh; reading major_outage none ""
 "$A" --start --thread 1796671852.403849 >/dev/null; wait_polls 1; "$A" --stop >/dev/null
-touch -t 202612040000 "$work/state/snapshot.json"
+backdate "$work/state/snapshot.json" 3
 "$A" --start --thread 1796671852.403849 >/dev/null; sleep 1
 n_aff="$(grep -c '  | \*Affected Services' "$log")"
 if [ "$n_aff" = 2 ] && ! grep -q '  | \*GitHub Outage' "$log" && grep -q 'given again with a stale reading' "$log"; then pass=$((pass+1)); else echo "FAIL: same --thread over a stale snapshot: $n_aff first replies"; tail -6 "$log"; fail=$((fail+1)); fi
 "$A" --stop >/dev/null
+
+# 16f. The same --thread over a stale snapshot on a clear reading posts nothing.
+fresh; reading major_outage none ""
+"$A" --start --thread 1796671852.403849 >/dev/null; wait_polls 1; "$A" --stop >/dev/null
+backdate "$work/state/snapshot.json" 3; reading operational none ""; : >"$log"
+out="$("$A" --start --thread 1796671852.403849)"
+case "$out" in NOTHING-TO-ANNOUNCE*) pass=$((pass+1)) ;; *) echo "FAIL: stale same --thread on a clear reading said: $out"; fail=$((fail+1)) ;; esac
+grep -q DRY-RUN "$log" && { echo "FAIL: stale same --thread on a clear reading posted"; fail=$((fail+1)); }
+
+# 16g. A restart after a failed first reply keeps the outage time.
+fresh; reading major_outage none ""
+GITHUB_OUTAGE_INTERVAL=60 GITHUB_OUTAGE_TEST_FAIL_FIRST_REPLY=1 "$A" --start >/dev/null &
+for _ in $(seq 1 40); do grep -q 'POST-FAILED test' "$log" && break; sleep 0.1; done
+sleep 0.3; "$A" --stop >/dev/null; wait
+reading operational none ""; GITHUB_OUTAGE_INTERVAL=60 "$A" --start >/dev/null; sleep 1
+# shellcheck disable=SC2016  # literal backticks
+if grep -q ' • `Actions` — ' "$log"; then pass=$((pass+1)); else echo "FAIL: outage time lost across a restart"; tail -6 "$log"; fail=$((fail+1)); fi
 
 # 17b. --thread on a clear first reading leaves an earlier unresolved thread in place.
 fresh; reading major_outage none ""
