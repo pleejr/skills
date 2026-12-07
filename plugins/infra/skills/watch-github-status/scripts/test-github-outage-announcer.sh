@@ -8,7 +8,7 @@ A="$here/github-outage-announcer.sh"
 work="$(mktemp -d)"; trap 'cp "$work/state/log" "${KEEP_LOG:-/dev/null}" 2>/dev/null; GITHUB_OUTAGE_STATE_DIR="$work/state" "$A" --stop >/dev/null 2>&1; rm -rf "$work"' EXIT
 fixture="$work/summary.json"
 export GITHUB_STATUS_API="file://$fixture" GITHUB_OUTAGE_STATE_DIR="$work/state" GITHUB_OUTAGE_DRY_RUN=1 \
-  GITHUB_OUTAGE_MIN_INTERVAL=1 GITHUB_OUTAGE_INTERVAL=1 GITHUB_OUTAGE_SLACK_CHANNEL=C0TEST GITHUB_OUTAGE_TZ=America/Chicago \
+  GITHUB_OUTAGE_MIN_INTERVAL=1 GITHUB_OUTAGE_INTERVAL=1 GITHUB_OUTAGE_SLACK_CHANNEL=C0TESTCHAN GITHUB_OUTAGE_TZ=America/Chicago \
   CLAUDE_CONFIG_DIR="$work/cfg"
 log="$work/state/log"
 pass=0; fail=0
@@ -74,7 +74,7 @@ check "summary Actions" " • \`Actions\` — "
 check "summary Pages" " • \`Pages\` — "
 check "summary unaffected" " • \`Git Operations\`, \`API Requests\`, \`Pull Requests\`, \`Webhooks\`, \`Packages\` — 0 min"
 sleep 0.5
-if [ ! -f "$work/state/thread" ] && [ ! -d "$work/state/lock" ]; then pass=$((pass+1)); else echo "FAIL: thread or lock left behind"; fail=$((fail+1)); fi
+if [ ! -f "$work/state/thread" ] && [ ! -f "$work/state/pid" ]; then pass=$((pass+1)); else echo "FAIL: thread or lock left behind"; fail=$((fail+1)); fi
 
 # 7. Adopting an existing thread replies there and posts no new root.
 reading partial_outage investigating "x"
@@ -96,6 +96,16 @@ n_start="$(grep -c 'announcer started' "$log")"; n_root="$(grep -c 'GitHub Outag
 if [ "$n_start" = 1 ] && [ "$n_root" = 1 ] && [ "$n_aff" = 1 ]; then pass=$((pass+1)); else echo "FAIL: concurrent starts: $n_start announcers, $n_root roots, $n_aff first replies"; fail=$((fail+1)); fi
 n_def="$(cat "$work"/out.* | grep -c '^DEFERRED')"; n_st="$(cat "$work"/out.* | grep -c '^STARTED')"; rm -f "$work"/out.*
 if [ "$n_st" = 1 ] && [ "$n_def" = 5 ]; then pass=$((pass+1)); else echo "FAIL: concurrent outcomes: $n_st STARTED, $n_def DEFERRED"; fail=$((fail+1)); fi
+
+# 9b. Eight sessions starting at once over a dead announcer's leftovers: still one announcer.
+for round in 1 2 3 4 5; do
+  fresh; reading major_outage investigating "down"
+  echo 99998 >"$work/state/pid"; : >"$work/state/run.lock"
+  for _ in 1 2 3 4 5 6 7 8; do "$A" --start >/dev/null & done; wait
+  wait_polls 1; sleep 1
+  n_start="$(grep -c 'announcer started' "$log")"; n_root="$(grep -c '  | \*GitHub Outage' "$log")"
+  if [ "$n_start" = 1 ] && [ "$n_root" = 1 ]; then pass=$((pass+1)); else echo "FAIL: stale-lock race round $round: $n_start announcers, $n_root roots"; fail=$((fail+1)); fi
+done
 
 # 10. The announcer runs in its own process group, apart from the caller's.
 pid="$("$A" --status | sed -n 's/^RUNNING pid=//p')"
@@ -127,7 +137,8 @@ fresh; reading major_outage none ""
 raw "{\"status\":{},\"components\":[{\"name\":\"Git Operations\",\"status\":\"operational\"},{\"name\":\"API Requests\",\"status\":\"operational\"},{\"name\":\"Pull Requests\",\"status\":\"operational\"},{\"name\":\"Webhooks\",\"status\":\"operational\"},{\"name\":\"Packages\",\"status\":\"operational\"}],\"incidents\":[],\"scheduled_maintenances\":[]}"
 sleep 2.5
 grep -q 'major outage → operational' "$log" && { echo "FAIL: a missing component read as recovered"; fail=$((fail+1)); }
-check "missing component is a config error" "CONFIG-ERROR unknown component(s): Actions"
+check "missing component mid-outage is reported" "no longer lists watched component(s): Actions"
+if [[ "$("$A" --status)" == RUNNING* ]]; then pass=$((pass+1)); else echo "FAIL: announcer exited on a missing component"; tail -5 "$log"; fail=$((fail+1)); fi
 
 # 14. A stopped announcer's old thread is not reused for a later outage.
 fresh; reading major_outage none ""

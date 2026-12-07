@@ -129,21 +129,22 @@ for id in $incidents_arg; do
 done
 
 state_dir="${GITHUB_OUTAGE_STATE_DIR:-$cfg_dir/state/github-outage}"
-lock="$state_dir/lock"                 # directory: mkdir is the atomic single-instance guard
+lock="$state_dir/run.lock"             # held with flock by the running announcer for its whole life
+pid_file="$state_dir/pid"              # that announcer's PID, for --start, --status and --stop
 thread_file="$state_dir/thread"        # "<channel> <ts>" of the open thread
 snap_file="$state_dir/snapshot.json"   # the last reading the thread reflects, rewritten every poll
 inc_file="$state_dir/incidents"        # extra incident ids to track, one per line
 log="$state_dir/log"
 
 now() { date '+%Y-%m-%d %H:%M %Z'; }
-log() { echo "$(now) $*"; }
+log() { echo "$(now) $*" >&2; }   # stderr: in --run it is the log, and never captured by $(...)
 mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0; }
 
 # The PID of the live announcer, if any. Only a `--run` process counts, so an
 # editor, a `tail` or a session's own `--start` command line never does.
 owner_pid() {
   local pid
-  pid="$(cat "$lock/pid" 2>/dev/null)" || return 1
+  pid="$(cat "$pid_file" 2>/dev/null)" || return 1
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$pid" 2>/dev/null || return 1
   ps -p "$pid" -o command= 2>/dev/null | grep -q 'github-outage-announcer.* --run' || return 1
@@ -166,7 +167,7 @@ if [ "$mode" = status ]; then
 fi
 if [ "$mode" = stop ]; then
   if pid="$(owner_pid)"; then
-    kill "$pid" && echo "STOPPED pid=$pid — the thread stays open; a --start within $((interval * 3 / 60)) min resumes it"
+    kill "$pid" && echo "STOPPED pid=$pid — the thread stays open; the next --start resumes it while it is current"
   else echo "NOT-RUNNING"; fi
   exit 0
 fi
@@ -175,7 +176,7 @@ fi
 if [ -z "$channel" ]; then
   echo "CONFIG-ERROR no Slack channel: set GITHUB_OUTAGE_SLACK_CHANNEL in $cfg_dir/skill-config.env"; exit 2
 fi
-case "$channel" in [CG][A-Z0-9]*) ;; *) echo "CONFIG-ERROR channel must be a Slack channel ID like C0123ABCD, got '$channel'"; exit 2 ;; esac
+[[ $channel =~ ^[CG][A-Z0-9]{6,}$ ]] || { echo "CONFIG-ERROR channel must be a Slack channel ID like C0123ABCD, got '$channel'"; exit 2; }
 
 slack_token() {
   if [ -n "${SLACK_BOT_TOKEN:-}" ]; then printf '%s' "$SLACK_BOT_TOKEN"; return 0; fi
@@ -219,44 +220,34 @@ fi
 outcome="$state_dir/outcome.${nonce:-none}"
 report() { [ -n "$nonce" ] && printf '%s\n' "$1" >"$outcome"; }
 
-# Take the lock. A held lock with a live owner, or one younger than 10 s that
-# has no pid yet (an owner mid-start), is someone else's. A stale one is taken
-# over by renaming it, which only one contender can win.
-take_lock() {
-  local pid age
-  mkdir "$lock" 2>/dev/null && return 0
-  if pid="$(owner_pid)"; then return 1; fi
-  if [ ! -s "$lock/pid" ]; then
-    age=$(( $(date +%s) - $(mtime "$lock") ))
-    [ "$age" -lt 10 ] && return 1
-  fi
-  mv "$lock" "$lock.stale.$$" 2>/dev/null || return 1
-  rm -rf "$lock.stale.$$"
-  mkdir "$lock" 2>/dev/null
-}
-if ! take_lock; then
+# Take the lock: an exclusive flock on fd 9, held for this process's life and
+# released by the kernel when it dies, so there is no stale lock to take over.
+# Children get fd 9 closed (9>&-) so a leftover sleep cannot keep it held.
+exec 9>>"$lock"
+if ! perl -MFcntl=:flock -e 'open(my $fh, ">>&=", 9) or exit 2; flock($fh, LOCK_EX | LOCK_NB) or exit 1'; then
   pid="$(owner_pid)"; report "DEFERRED announcer pid=${pid:-starting} already owns the announcement — this session posts nothing"
   log "another announcer holds $lock — exiting without posting"; exit 0
 fi
-if ! echo $$ >"$lock/pid"; then rmdir "$lock" 2>/dev/null; report "START-FAILED cannot write $lock/pid"; exit 3; fi
-release() { [ "$(cat "$lock/pid" 2>/dev/null)" = "$$" ] && rm -rf "$lock"; }
+if ! { echo $$ >"$pid_file.$$" && mv -f "$pid_file.$$" "$pid_file"; }; then report "START-FAILED cannot write $pid_file"; exit 3; fi
+release() { [ "$(cat "$pid_file" 2>/dev/null)" = "$$" ] && rm -f "$pid_file"; }
 napper=""; stopping=0
 trap 'release' EXIT
 # TERM only sets a flag (and ends the current nap): a post and its snapshot
 # write are never split, so a resume cannot repeat a post.
 trap 'stopping=1; [ -n "$napper" ] && kill "$napper" 2>/dev/null' TERM INT HUP
-nap() { sleep "$1" & napper=$!; wait "$napper" 2>/dev/null; napper=""; }
+nap() { [ "$stopping" = 1 ] && return; sleep "$1" 9>&- & napper=$!; wait "$napper" 2>/dev/null; napper=""; }
 log "announcer started pid=$$ channel=$channel interval=${interval}s components=$components"
 
 if [ "$dry_run" != 1 ]; then
   token="$(slack_token)" || { report "CONFIG-ERROR no Slack bot token"; log "CONFIG-ERROR no Slack bot token"; exit 2; }
+  unset SLACK_BOT_TOKEN   # curl and the notify command never inherit it
 fi
 
 notify_operator() {
   log "NOTIFY $1"
   [ -n "$notify_cmd" ] || return 0
   # shellcheck disable=SC2086  # the configured command may carry its own arguments
-  $notify_cmd "github-outage-announcer: $1" >/dev/null 2>&1 || log "notify command failed: $notify_cmd"
+  $notify_cmd "github-outage-announcer: $1" >/dev/null 2>&1 9>&- || log "notify command failed: $notify_cmd"
 }
 
 # A thread is resumed only while it is current: its snapshot was written within
@@ -280,7 +271,7 @@ post() {
   body="$(jq -n --arg c "$ch" --arg t "$parent" --arg x "$text" \
     '{channel:$c, text:$x, unfurl_links:false, unfurl_media:false} + (if $t == "" then {} else {thread_ts:$t} end)')"
   # The token goes through a config on a file descriptor, never on the command line.
-  out="$(curl -fsS --max-time 30 -X POST --config <(printf 'header = "Authorization: Bearer %s"\n' "$token") \
+  out="$(curl -fsS --max-time 30 -X POST 9>&- --config <(printf 'header = "Authorization: Bearer %s"\n' "$token") \
     -H 'Content-Type: application/json; charset=utf-8' --data "$body" https://slack.com/api/chat.postMessage 2>&1)" \
     || { log "POST-FAILED curl: ${out:0:200}"; return 1; }
   if [ "$(jq -r '.ok' <<<"$out" 2>/dev/null)" != true ]; then
@@ -310,10 +301,12 @@ save_snapshot() { jq -c '.snapshot' <<<"$decision" >"$snap_file.tmp" && mv -f "$
 # previous reading, as reply text. Times are each event's own time in local TZ.
 # shellcheck disable=SC2016  # a jq program: its $names are jq variables
 DECIDE='
-def clean: tostring | gsub("[[:cntrl:]]"; " ") | gsub("\\s+"; " ")
-  | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+def clean: tostring | gsub("[[:cntrl:]]"; " ") | gsub("\\s+"; " ") | esc;
 def pretty: gsub("_"; " ");
 def trunc($n): if length > $n then .[:$n-1] + "…" else . end;
+# Truncate before escaping, so a cut never splits an entity.
+def body($n): tostring | gsub("[[:cntrl:]]"; " ") | gsub("\\s+"; " ") | trunc($n) | esc;
 def epoch: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
 def hm: if . == null then null else (epoch | localtime | strftime("%H:%M")) end;
 def ehm: localtime | strftime("%H:%M");
@@ -322,58 +315,66 @@ def span($a; $b): if ($a | eday) == ($b | eday) then "\($a | ehm)–\($b | ehm)"
   else "\($a | localtime | strftime("%b %d %H:%M"))–\($b | localtime | strftime("%b %d %H:%M"))" end;
 def dur: ((. + 30) / 60 | floor) as $m
   | if $m < 1 then "<1 min" elif $m >= 60 then "\($m / 60 | floor) h \($m % 60) min" else "\($m) min" end;
-def svclabel: if startswith("incident:") then "\"\(.[9:])\"" else "`\(.)`" end;
+def svclabel($labels): if startswith("incident:") then "\"\($labels[.] // .[9:])\"" else "`\(.)`" end;
 ($core | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $watch
 | def watched($n): any($watch[]; . == $n);
   ($watch - [$s.components[].name]) as $unknown
-| if ($unknown | length) > 0 then {error: "unknown component(s): \($unknown | join(", ")) — valid: \([$s.components[].name] | join(", "))"} else
+# An unknown name is fatal on the first reading only; mid-outage a component
+# missing from one reading is skipped, so the thread still gets its Resolved.
+| if ($unknown | length) > 0 and $isfirst then {error: "unknown component(s): \($unknown | join(", ")) — valid: \([$s.components[].name] | join(", "))"} else
   ($s.components | map(select(watched(.name)))) as $wc
-| ($wc | map({key: .name, value: .status}) | from_entries) as $comps
+# A watched component missing from this reading keeps its last known status.
+| ((($p.components // {}) | with_entries(select(.key as $k | $unknown | index($k))))
+  + ($wc | map({key: .name, value: .status}) | from_entries)) as $comps
 | ($wc | map({key: .name, value: (.updated_at // null)}) | from_entries) as $cupd
 | ([$s.incidents[] | select(.status != "resolved" and .status != "postmortem")
     | select((.id as $i | $tracked | index($i)) or any((.components // [])[]; watched(.name)))
     | {key: .id, value: {name: (.name | clean), status, comps: [(.components // [])[].name | clean],
         start: .created_at, at: (.incident_updates[0].created_at // .updated_at),
-        body: ((.incident_updates[0].body // "") | clean)}}]
+        body: ((.incident_updates[0].body // "") | body(200))}}]
    | from_entries) as $incs
 | ([($s.scheduled_maintenances // [])[] | select(.status == "in_progress" or .status == "verifying")
-    | select(any((.components // [])[]; watched(.name))) | .name | clean]) as $maint
+    | select(any((.components // [])[]; watched(.name)))]) as $mlist
+| ($mlist | map(.name | clean)) as $maint
+| ([$mlist[] | (.components // [])[].name | select(watched(.))] | unique) as $mcomps
 # Outage time per service: a service is down while its component is not
 # operational or an open incident names it, from the earlier of the component
 # change and the incident start; an incident that names no service is timed
 # under its own name. "down" holds open periods, "total" closed seconds.
+| (($p.labels // {}) + ([$incs | to_entries[] | {key: "incident:\(.key)", value: .value.name}] | from_entries)) as $labels
 | ($p.down // {}) as $pd | ($p.total // {}) as $pt | ($p.first // {}) as $pf | ($p.last // {}) as $pl
 | def since($x): ($x | if . == null then $nowe else (epoch | if . > $nowe then $nowe else . end) end);
   ([$comps | to_entries[] | select(.value != "operational") | {key, value: since($cupd[.key])}]
-   + [$incs[] | since(.start) as $st
-      | if (.comps | length) > 0 then (.comps[] | {key: ., value: $st}) else {key: "incident:\(.name)", value: $st} end]
+   + [$incs | to_entries[] | .key as $id | .value | since(.start) as $st
+      | if (.comps | length) > 0 then (.comps[] | {key: ., value: $st}) else {key: "incident:\($id)", value: $st} end]
    | group_by(.key) | map({key: .[0].key, value: (map(.value) | min)}) | from_entries) as $affnow
 | ($affnow | with_entries(.value = ($pd[.key] // ([.value, ($pl[.key] // 0)] | max)))) as $down
 | ($pd | to_entries | map(select($affnow[.key] == null))) as $ended
 | ($pt + ($ended | map({key, value: (($pt[.key] // 0) + ($nowe - .value))}) | from_entries)) as $total
 | ($pf + ($down | with_entries(.value = ($pf[.key] // .value)))) as $first
 | ($pl + ($ended | map({key, value: $nowe}) | from_entries)) as $last
-| {components: $comps, incidents: $incs, maintenance: $maint, down: $down, total: $total, first: $first, last: $last} as $cur
+| {components: $comps, incidents: $incs, maintenance: $maint, mcomps: $mcomps, down: $down, total: $total, first: $first, last: $last, labels: $labels} as $cur
 | ([$comps | to_entries[] | select(.value != "operational")] | length == 0
    and ($incs | length) == 0 and ($maint | length) == 0) as $clear
 | ($nowhm) as $t
 | def cap: (.[:1] | ascii_upcase) + .[1:];
   def entry($when; $what): " • \($when) \($tzl) — \($what)";
-  def inc_entry: entry(.at | hm // $t; "\(.status | cap): \(.body | trunc(200))");
+  def inc_entry: entry(.at | hm // $t; "\(.status | cap): \(.body)");
   entry($t; "Resolved; all core GitHub services operational") as $resolved
 | ("\n\n*Summary:*\n"
    + ([$total | to_entries | sort_by(.key)[]
-       | " • \(.key | svclabel) — \(.value | dur) (\(span($first[.key]; $last[.key])) \($tzl))"]
+       | " • \(.key | svclabel($labels)) — \(.value | dur) (\(span($first[.key]; $last[.key])) \($tzl))"]
       + ($watch - ($total | keys) | if length > 0 then [" • " + (map("`\(.)`") | join(", ")) + " — 0 min"] else [] end)
       | join("\n"))) as $summary
 | (if $p == null then
      # First reply on a thread: the affected services, then the timeline so far.
-     if $clear then {text: "*Timeline:*\n\($resolved)"}
+     if $clear then {text: "*Timeline:*\n\($resolved)\($summary)"}
      else
        ([$comps | to_entries[] | select(.value != "operational") | " • `\(.key)` (\(.value | pretty))"]
         + ([$incs[] | .comps[]] | unique | map(select(. as $n | $comps[$n] == null or $comps[$n] == "operational"))
            | map(" • `\(.)`"))
-        + [$incs[] | select((.comps | length) == 0) | " • \"\(.name)\" (no service named yet)"]) as $aff
+        + [$incs[] | select((.comps | length) == 0) | " • \"\(.name)\" (no service named yet)"]
+        + [$mcomps[] | select(. as $n | ($comps[$n] // "operational") == "operational") | " • `\(.)` (maintenance)"]) as $aff
        | {text: ("*Affected Services:*\n" + ($aff | join("\n"))
            + "\n\n*Timeline:*\n"
            + ([($incs | to_entries | sort_by(.value.at)[] | .value | inc_entry), ($maint[] | entry($t; "Maintenance in progress: \(.)"))]
@@ -386,7 +387,7 @@ def svclabel: if startswith("incident:") then "\"\(.[9:])\"" else "`\(.)`" end;
         | $p.components[$k] as $a | $comps[$k] as $b
         | select($a != $b) | entry($t; "`\($k)`: \($a | pretty) → \($b | pretty)")]
       + [$incs | to_entries | sort_by(.value.at)[] | .key as $k | .value as $v | ($p.incidents[$k]) as $o
-         | if $o == null then entry($v.at | hm // $t; "New incident \"\($v.name)\": \($v.body | trunc(200))")
+         | if $o == null then entry($v.at | hm // $t; "New incident \"\($v.name)\": \($v.body)")
            elif $o.status != $v.status then ($v | inc_entry)
            else empty end]
       + [$p.incidents | to_entries[] | select($incs[.key] == null) | entry($t; "\"\(.value.name)\" resolved")]
@@ -396,18 +397,18 @@ def svclabel: if startswith("incident:") then "\"\(.[9:])\"" else "`\(.)`" end;
      ) as $lines
      | {text: (($lines | join("\n")) + (if $clear and ($lines | length) > 0 then $summary else "" end))}
    end) as $out
-| {snapshot: $cur, clear: $clear, text: $out.text}
+| {snapshot: $cur, clear: $clear, text: $out.text, missing: $unknown}
 end
 '
 
-start_epoch="$(date +%s)"; deadline=$((start_epoch + max_hours * 3600)); first=1
+missing_warned=""; start_epoch="$(date +%s)"; deadline=$((start_epoch + max_hours * 3600)); first=1
 
 while [ "$stopping" = 0 ]; do
   if [ "$(date +%s)" -ge "$deadline" ]; then
     notify_operator "stopped after ${max_hours}h with the thread still open ($(cat "$thread_file" 2>/dev/null)); posted nothing further"
     exit 0
   fi
-  if ! summary="$(curl -fsS --max-time 30 "$API" 2>&1)" || ! jq -e '.components' >/dev/null 2>&1 <<<"$summary"; then
+  if ! summary="$(curl -fsS --max-time 30 "$API" 2>&1 9>&-)" || ! jq -e '.components' >/dev/null 2>&1 <<<"$summary"; then
     fetch_fails=$((fetch_fails + 1)); log "FETCH-FAILED ($fetch_fails in a row) ${summary:0:200}"
     [ "$fetch_fails" -eq "$MAX_FAILS" ] && notify_operator "cannot read $API ($MAX_FAILS failures in a row); still retrying"
     nap "$interval"; continue
@@ -435,7 +436,7 @@ while [ "$stopping" = 0 ]; do
     fi
   fi
   if ! decision="$(jq -n --argjson s "$summary" --argjson p "$prev" --argjson tracked "$tracked" \
-      --arg core "$components" --arg nowhm "$(date +%H:%M)" --argjson nowe "$(date +%s)" --arg tzl "$(date +%Z)" "$DECIDE" 2>&1)"; then
+      --arg core "$components" --arg nowhm "$(date +%H:%M)" --argjson nowe "$(date +%s)" --arg tzl "$(date +%Z)" --argjson isfirst "$([ "$first" = 1 ] && echo true || echo false)" "$DECIDE")"; then
     decide_fails=$((decide_fails + 1)); log "DECIDE-FAILED ${decision:0:300}"
     if [ "$first" = 1 ]; then report "START-FAILED the first reading could not be processed — see $log"; exit 3; fi
     [ "$decide_fails" -eq "$MAX_FAILS" ] && notify_operator "$MAX_FAILS readings in a row could not be processed (see $log)"
@@ -444,6 +445,10 @@ while [ "$stopping" = 0 ]; do
   decide_fails=0
   if err="$(jq -er '.error' <<<"$decision")"; then
     log "CONFIG-ERROR $err"; notify_operator "CONFIG-ERROR $err"; report "CONFIG-ERROR $err"; exit 2
+  fi
+  missing="$(jq -r '.missing | join(", ")' <<<"$decision")"
+  if [ -n "$missing" ] && [ "$missing_warned" != "$missing" ]; then
+    missing_warned="$missing"; notify_operator "githubstatus.com no longer lists watched component(s): $missing — skipped until they return"
   fi
   clear="$(jq -r '.clear' <<<"$decision")"
   text="$(jq -r '.text' <<<"$decision")"
