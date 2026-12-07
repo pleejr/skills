@@ -276,7 +276,7 @@ notify_operator() {
 
 dry_seq=0; post_fails=0; decide_fails=0; fetch_fails=0
 # post CHANNEL TEXT [THREAD_TS] — prints the new message ts; 1 on a retryable
-# failure, 4 on one that cannot succeed on retry
+# failure, 4 or 5 on one that cannot succeed on retry (5: the thread or channel)
 post() {
   local ch="$1" text="$2" parent="${3:-}" body out err
   if [ "$dry_run" = 1 ]; then
@@ -299,7 +299,10 @@ post() {
     err="$(jq -r '.error // "unparseable"' <<<"$out" 2>/dev/null)"
     log "POST-FAILED slack: $err"
     case "$err" in
-      invalid_auth|not_authed|account_inactive|token_revoked|token_expired|missing_scope|not_in_channel|channel_not_found|is_archived|thread_not_found|restricted_action)
+      # The thread or channel cannot take the post: 5. The token or the message cannot: 4.
+      thread_not_found|cannot_reply_to_message|channel_not_found|not_in_channel|is_archived|restricted_action*)
+        return 5 ;;
+      invalid_auth|not_authed|account_inactive|token_revoked|token_expired|missing_scope|msg_too_long|no_text|invalid_blocks)
         return 4 ;;
     esac
     return 1
@@ -308,9 +311,9 @@ post() {
 }
 # After a failed post: give up on a permanent error, warn after repeated ones.
 post_failed() {
-  if [ "$1" -eq 4 ]; then
-    notify_operator "Slack refused the post for good (see $log); announcer stopped with the outage unannounced or the thread unfinished"
-    report "START-FAILED Slack refused the post — see $log"; exit 3
+  if [ "$1" -ge 4 ]; then
+    report "START-FAILED Slack refused the post — see $log"
+    notify_operator "Slack refused the post for good (see $log); announcer stopped with the outage unannounced or the thread unfinished"; exit 3
   fi
   post_fails=$((post_fails + 1))
   [ "$post_fails" -eq "$MAX_FAILS" ] && notify_operator "$MAX_FAILS posts in a row failed; still retrying (see $log)"
@@ -488,13 +491,17 @@ while [ "$stopping" = 0 ]; do
   if ! decision="$(jq -n --argjson s "$summary" --argjson p "$prev" --argjson c "$clocks" --argjson tracked "$tracked" \
       --arg core "$components" --arg nowhm "$(date +%H:%M)" --argjson nowe "$(date +%s)" --arg tzl "$(date +%Z)" --argjson isfirst "$([ "$first" = 1 ] && echo true || echo false)" "$DECIDE")"; then
     decide_fails=$((decide_fails + 1)); log "DECIDE-FAILED ${decision:0:300}"
-    if [ "$first" = 1 ]; then report "START-FAILED the first reading could not be processed — see $log"; exit 3; fi
+    if [ "$first" = 1 ]; then
+      report "START-FAILED the first reading could not be processed — see $log"
+      [ -f "$thread_file" ] && notify_operator "a reading could not be processed (see $log); stopped with thread $(cat "$thread_file") unfinished"
+      exit 3
+    fi
     [ "$decide_fails" -eq "$MAX_FAILS" ] && notify_operator "$MAX_FAILS readings in a row could not be processed (see $log)"
     nap "$interval"; continue
   fi
   decide_fails=0
   if err="$(jq -er '.error' <<<"$decision")"; then
-    log "CONFIG-ERROR $err"; notify_operator "CONFIG-ERROR $err"; report "CONFIG-ERROR $err"; exit 2
+    log "CONFIG-ERROR $err"; report "CONFIG-ERROR $err"; notify_operator "CONFIG-ERROR $err"; exit 2
   fi
   missing="$(jq -r '.missing | join(", ")' <<<"$decision")"
   if [ -n "$missing" ] && [ "$missing_warned" != "$missing" ]; then
@@ -546,8 +553,9 @@ while [ "$stopping" = 0 ]; do
         clocks="$(jq -c '.snapshot | {down, first, last, total, labels}' <<<"$decision")"
         printf '%s\n' "$clocks" >"$clocks_file.tmp" && mv -f "$clocks_file.tmp" "$clocks_file"
         # The root stays current while its first reply keeps failing for a reason that can pass.
-        # A permanent refusal leaves the thread unusable: forget it, so the next start posts a new root.
-        if [ "$rc" -ne 4 ]; then touch "$thread_file"; else rm -f "$thread_file" "$clocks_file"; fi
+        # A thread Slack will not take is forgotten, so the next start posts a new root;
+        # after a token or message error the thread itself is fine and stays.
+        if [ "$rc" -eq 5 ]; then rm -f "$thread_file" "$clocks_file"; else touch "$thread_file"; fi
       fi
       post_failed "$rc"; nap "$interval"; continue
     fi
