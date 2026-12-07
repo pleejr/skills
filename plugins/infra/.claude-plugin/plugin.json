@@ -1,6 +1,6 @@
 {
   "name": "infra",
-  "description": "Infrastructure judgment: gate a Terraform plan, find a shared change's blast radius, settle what governs an attribute, sort Terraform safely, walk an access denial, bound a leaked credential, scope a grant from observed use, and wait out a GitHub outage until githubstatus.com reads clear.",
+  "description": "Infrastructure judgment: gate a Terraform plan, find a shared change's blast radius, settle what governs an attribute, sort Terraform safely, walk an access denial, bound a leaked credential, scope a grant from observed use, wait out a GitHub outage until githubstatus.com reads clear, and keep a Slack thread on it current.",
   "author": {
     "name": "pleejr",
     "email": "preston@pleejr.com"
