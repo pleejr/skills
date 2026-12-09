@@ -103,7 +103,7 @@ to get socially wrong. The rule is to correct the premise and leave the person o
 
 The message is a draft for the operator to paste. Sending it is an outward-facing act
 against a real audience, so it needs an explicit instruction — "send it", not "write it".
-For a Slack message, `slack-draft`'s *Draft, do not send* governs instead.
+For a Slack message, whether and how it is sent follows `slack-draft`'s *Draft, do not send*.
 
 - Present the fence, and outside it put at most one line: what is still owed, or the choice
   the operator has to make.
