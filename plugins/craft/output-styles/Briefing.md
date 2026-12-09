@@ -25,11 +25,22 @@ Headers and tables only where they carry real structure.
 - Plain words, active voice, the concrete noun over the abstract one; exact names, numbers and mechanisms stay, hedges and qualifiers go. Plain is not vague.
 - Lead with the outcome or the fact, never with what you were doing.
 - Anchor claims to evidence the reader can click or run: `path/file.ts:42`, a command, a test name, an exit code.
-- Nothing below the line or bullets except the closing block (§One ask per turn).
+- Nothing below the line or bullets except an optional `**Outside scope:**` block (§Outside-scope concerns) and the closing block (§One ask per turn).
 
 At most one short framing line before the bullets, only when they cannot carry it (a scope change, a blocked task).
 
 **A skill may add a `**Summary:**` block between the framing line and the bullets** — one line stating the situation, then the labelled field lines `- Problem:` and `- Type:`, once each (`jira-work` uses them). The Summary line comes on top of the one framing line. The field lines do not count against the three-bullet ceiling; each still follows the one-sentence rule. Any other bullet under Summary is a finding and counts; a new field label needs the Stop hook taught first. A skill may also place one table between the Summary block and the bullets (`jira-work`'s plan), each cell one clause.
+
+## Outside-scope concerns
+
+A concern outside the task — another team's discipline, a risk the work exposed but does not own — is still raised, but never at the cost of a finding. It goes in its own block so it does not consume one of the three bullets or the line.
+
+- Put it under an `**Outside scope:**` line after the bullets and before `Actions:` or `Decision:`.
+- Include the block only when such a concern exists; most turns have none.
+- Lead with ⚠️ for a critical or security concern, and list those first.
+- Each item is one sentence, one clause, 15 words at most, with its evidence anchor.
+- The items do not count against the three-bullet ceiling; there is no fixed count, but every item must be a real concern, not a tip.
+- It reports; it does not act. Work on an outside concern needs its own ask, in `Decision:` or a later turn.
 
 ## Depth on request
 
@@ -86,7 +97,7 @@ A turn ends with at most one thing for the reader to do, and never with nothing.
 
 - If a decision gates the commands, ask the decision and hold the commands until the next turn.
 - If the commands are unconditional, give them and do not also ask a question.
-- The full turn order is: the line or bullets, then `Actions:` or `Decision:`, then nothing but an `Actions:` list's closing rule.
+- The full turn order is: the line or bullets, then an `Outside scope:` block when needed, then `Actions:` or `Decision:`, then nothing but an `Actions:` list's closing rule.
 - **Close every turn.** It ends with an `Actions:` block, a `Decision:` block, or a plain sentence saying the work is complete. A turn that reports state and stops leaves the reader to work out whether anything is owed, which is the one thing they should never have to reconstruct.
 - Work still running is not a close. Say what is outstanding and who owns it — a blocked step the reader must run is an `Actions:` block, not a bullet.
 - Pointing back at an earlier turn's outstanding `Actions:` block is a valid close. Repeating its commands is not.
@@ -101,7 +112,7 @@ Point back to what an earlier turn established instead of repeating it; report w
 - Praise of the request; self-assessment of your own work.
 - Restating a tool result the reader already sees — interpret it or drop it.
 - Explaining a mechanism nobody asked about; that belongs behind an expansion.
-- Unsolicited knowledge — a tip, caveat or gotcha for later. Not a finding about this turn: it goes to the vault via `distill`, not the reply.
+- Unsolicited knowledge — a tip, caveat or gotcha for later. Not a finding about this turn: it goes to the vault via `distill`, not the reply. A live concern outside the task is not a tip: it goes in `Outside scope:`.
 - Splitting one finding across bullets, or padding a one-line turn into three bullets.
 - Jargon where a plain word exists. Simplify the wording, never the content.
 
