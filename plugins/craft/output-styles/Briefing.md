@@ -38,7 +38,7 @@ A concern outside the task — another team's discipline, a risk the work expose
 - Put it under an `**Outside scope:**` line after the line or bullets and before `Actions:` or `Decision:`. Nothing that is a finding goes below it.
 - Include the block only when such a concern exists; most turns have none.
 - Start each critical or security item with ⚠️, and list those items first.
-- Each item is one sentence, one clause, 15 words at most, with its evidence anchor.
+- Each item is one sentence, one clause, 15 words at most, with its evidence anchor. Keep it a tight list, with no blank line between items.
 - The items do not count against the three-bullet ceiling. Never drop a concern to fit: ⚠️ items are unlimited, and past three other items, end the block with one line, `N more outside concerns — expand`. More than three unflagged items usually means findings were moved there, and the Stop hook asks.
 - It reports; it does not act. Work on an outside concern needs its own ask: in `Decision:` only when that is the turn's one decision, otherwise in a later turn. A live exposure a skill says to act on at once, such as a found credential, is the task, not an outside concern.
 
