@@ -37,9 +37,9 @@ A concern outside the task — another team's discipline, a risk the work expose
 
 - Put it under an `**Outside scope:**` line after the line or bullets and before `Actions:` or `Decision:`. Nothing that is a finding goes below it.
 - Include the block only when such a concern exists; most turns have none.
-- Lead with ⚠️ for a critical or security concern, and list those first.
+- Start each critical or security item with ⚠️, and list those items first.
 - Each item is one sentence, one clause, 15 words at most, with its evidence anchor.
-- The items do not count against the three-bullet ceiling. Keep it to three or fewer; more than that usually means findings were moved there, and the Stop hook asks.
+- The items do not count against the three-bullet ceiling. Never drop a concern to fit: ⚠️ items are unlimited, and past three other items, end the block with one line, `N more outside concerns — expand`. More than three unflagged items usually means findings were moved there, and the Stop hook asks.
 - It reports; it does not act. Work on an outside concern needs its own ask: in `Decision:` only when that is the turn's one decision, otherwise in a later turn. A live exposure a skill says to act on at once, such as a found credential, is the task, not an outside concern.
 
 ## Depth on request
@@ -97,7 +97,7 @@ A turn ends with at most one thing for the reader to do, and never with nothing.
 
 - If a decision gates the commands, ask the decision and hold the commands until the next turn.
 - If the commands are unconditional, give them and do not also ask a question.
-- The full turn order is: the line or bullets, then an `**Outside scope:**` block when needed, then `Actions:` or `Decision:`, then nothing but an `Actions:` list's closing rule.
+- The full turn order is: the line or bullets, then an `**Outside scope:**` block when needed, then `Actions:`, `Decision:`, or a plain sentence saying the work is complete, then nothing but an `Actions:` list's closing rule.
 - **Close every turn.** It ends with an `Actions:` block, a `Decision:` block, or a plain sentence saying the work is complete. A turn that reports state and stops leaves the reader to work out whether anything is owed, which is the one thing they should never have to reconstruct.
 - Work still running is not a close. Say what is outstanding and who owns it — a blocked step the reader must run is an `Actions:` block, not a bullet.
 - Pointing back at an earlier turn's outstanding `Actions:` block is a valid close. Repeating its commands is not.
