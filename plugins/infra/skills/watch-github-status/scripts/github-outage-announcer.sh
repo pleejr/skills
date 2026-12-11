@@ -40,7 +40,8 @@
 #   GITHUB_OUTAGE_NOTIFY_CMD     absolute path plus space-separated arguments (no quoting,
 #                                no ~), given one more text argument; run when the
 #                                announcer gives up or cannot post; for the operator, never the channel
-# Slack token: $SLACK_BOT_TOKEN, else the login keychain item claude-slack-bot-token.
+# Slack token: $SLACK_BOT_TOKEN, else the login keychain item claude-slack-bot-token,
+# else `op read` of SLACK_BOT_TOKEN_OP_REF (env or skill-config.env).
 # GITHUB_OUTAGE_DRY_RUN=1 prints each post to the log instead of sending it and reads no token.
 # GITHUB_OUTAGE_TEST_FAIL_FIRST_REPLY=1 (tests only, dry run only) fails the first reply once.
 set -uo pipefail
@@ -53,7 +54,7 @@ MIN_INTERVAL="${GITHUB_OUTAGE_MIN_INTERVAL:-60}"  # override for tests only
 KEYCHAIN_SERVICE=claude-slack-bot-token
 MAX_FAILS=3
 
-mode=""; thread_arg=""; incidents_arg=""; channel=""; components=""; interval=""; nonce=""
+token_fd=""; mode=""; thread_arg=""; incidents_arg=""; channel=""; components=""; interval=""; nonce=""
 
 usage() {
   cat <<'EOF'
@@ -83,6 +84,7 @@ while [ $# -gt 0 ]; do
         --nonce) nonce="$2" ;;
       esac
       shift ;;
+    --token-fd) token_fd=3 ;;   # internal: --start passes the token on fd 3
     -h|--help) usage; exit 0 ;;
     *) echo "CONFIG-ERROR unknown argument: $1"; usage >&2; exit 2 ;;
   esac
@@ -189,29 +191,47 @@ fi
 
 slack_token() {
   if [ -n "${SLACK_BOT_TOKEN:-}" ]; then printf '%s' "$SLACK_BOT_TOKEN"; return 0; fi
-  command -v security >/dev/null 2>&1 || return 1
-  security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$USER" -w 2>/dev/null
+  if command -v security >/dev/null 2>&1; then
+    local kc; kc="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -w 2>/dev/null)" && [ -n "$kc" ] && { printf '%s' "$kc"; return 0; }
+  fi
+  local ref; ref="$(resolve "" SLACK_BOT_TOKEN_OP_REF "")"
+  if [ -n "$ref" ] && command -v op >/dev/null 2>&1; then
+    # Bounded: a locked 1Password can wait on an approval nobody sees, and the detached
+    # loop would then hold the lock and post nothing. OP_ACCOUNT (env or config) pins the account.
+    local to=() acct=() t secs="${GITHUB_OUTAGE_OP_TIMEOUT:-20}"   # override for tests only
+    [[ "$secs" =~ ^[1-9][0-9]*$ ]] || secs=20
+    if command -v timeout >/dev/null 2>&1; then to=(timeout --foreground -k 5 "$secs"); elif command -v gtimeout >/dev/null 2>&1; then to=(gtimeout --foreground -k 5 "$secs"); else to=(perl -e '$t = shift; $p = fork // exit 127; if (!$p) { exec @ARGV or exit 127 } $SIG{ALRM} = sub { kill TERM => $p; sleep 2; kill KILL => $p; exit 124 }; alarm $t; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$secs"); fi   # fork, TERM then KILL the child: op (Go) ignores SIGALRM
+    t="$(resolve "" OP_ACCOUNT "")"; [ -n "$t" ] && acct=(--account "$t")
+    t="$(${to[@]+"${to[@]}"} op read ${acct[@]+"${acct[@]}"} "$ref")" && [ -n "$t" ] && { printf '%s' "$t"; return 0; }
+    echo "slack_token: op read of SLACK_BOT_TOKEN_OP_REF failed or timed out" >&2
+  fi
+  return 1
 }
 
 { mkdir -p "$state_dir" && chmod 700 "$state_dir"; } || { echo "CONFIG-ERROR cannot create $state_dir"; exit 2; }
 
 # ---------------------------------------------------------------- --start
 if [ "$mode" = start ]; then
-  if [ "$dry_run" != 1 ] && ! slack_token >/dev/null; then
-    echo "CONFIG-ERROR no Slack bot token (SLACK_BOT_TOKEN or keychain $KEYCHAIN_SERVICE)"; exit 2
-  fi
   add_incidents
   if pid="$(owner_pid)"; then
     echo "DEFERRED announcer pid=$pid already owns $(cat "$thread_file" 2>/dev/null || echo 'the announcement') — this session posts nothing"
     exit 0
   fi
+  # Read the token once, here, where a slow 1Password read is waited on; the --run
+  # process gets it on inherited fd 3, never through argv. A SLACK_BOT_TOKEN already in the
+  # caller's environment is inherited as-is; --run unsets it once the token is read.
+  tok=""
+  if [ "$dry_run" != 1 ] && ! tok="$(slack_token)"; then
+    echo "CONFIG-ERROR no Slack bot token (SLACK_BOT_TOKEN, keychain $KEYCHAIN_SERVICE, or SLACK_BOT_TOKEN_OP_REF)"; exit 2
+  fi
   # The lock is never touched here: only a --run process takes or clears it.
   nonce="$$.$RANDOM"; outcome="$state_dir/outcome.$nonce"
-  args=(--run --nonce "$nonce" --channel "$channel" --components "$components" --interval "$interval")
+  args=(--run --token-fd --nonce "$nonce" --channel "$channel" --components "$components" --interval "$interval")
   [ -n "$thread_arg" ] && args+=(--thread "$thread_arg")
   # Own session and process group: a signal to the caller's group (a closing
   # session, an aborted tool call) never reaches the announcer.
-  nohup perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' "$SELF" "${args[@]}" >>"$log" 2>&1 </dev/null &
+  nohup perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' "$SELF" "${args[@]}" >>"$log" 2>&1 </dev/null 3< <(printf '%s' "$tok") &
+  tok=""
   disown 2>/dev/null || true
   # Wait at most 10 s for the first outcome; the announcer carries on regardless.
   for _ in $(seq 1 20); do
@@ -253,11 +273,6 @@ nap() {
 }
 log "announcer started pid=$$ channel=$channel interval=${interval}s components=$components"
 
-if [ "$dry_run" != 1 ]; then
-  token="$(slack_token)" || { report "CONFIG-ERROR no Slack bot token"; log "CONFIG-ERROR no Slack bot token"; exit 2; }
-  unset SLACK_BOT_TOKEN   # curl and the notify command never inherit it
-fi
-
 notify_operator() {
   log "NOTIFY $1"
   [ -n "$notify_cmd" ] || return 0
@@ -267,6 +282,19 @@ notify_operator() {
   perl -e '$p = fork // exit 127; if (!$p) { setpgrp; exec @ARGV or exit 127 }
     $SIG{ALRM} = sub { kill KILL => -$p; exit 124 }; alarm 10; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' $notify_cmd "github-outage-announcer: $1" >/dev/null 2>&1 9>&- || log "notify command failed: $notify_cmd"
 }
+
+if [ "$dry_run" != 1 ]; then
+  # --start hands the token over on fd 3; a --run started some other way reads it itself.
+  token=""
+  if [ "$token_fd" = 3 ]; then token="$(cat <&3)"; exec 3<&-; fi
+  [ -n "$token" ] || token="$(slack_token)" || token=""
+  if [ -z "$token" ]; then
+    report "CONFIG-ERROR no Slack bot token"; log "CONFIG-ERROR no Slack bot token"
+    notify_operator "announcer could not read the Slack bot token and stopped; nothing was posted"
+    exit 2
+  fi
+  unset SLACK_BOT_TOKEN   # curl and the notify command never inherit it
+fi
 
 # A thread is resumed only while it is current: its snapshot was written within
 # three intervals, or an incident it tracks is still open. Otherwise a new

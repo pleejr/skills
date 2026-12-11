@@ -26,7 +26,8 @@ or ~/.claude; values are read literally):
 A repo not listed is not gated. The code carries no repo or channel names.
 
 Token: SLACK_BOT_TOKEN, then the macOS keychain item claude-slack-bot-token, then
-the .slack-bot-token file in the same config dir. It needs channels:history (groups:history for a private channel).
+`op read` of SLACK_BOT_TOKEN_OP_REF (a 1Password reference, from the environment or the
+config file), then the .slack-bot-token file in the same config dir. It needs channels:history (groups:history for a private channel).
 The token is never printed.
 
 Fails closed: a gated repo with no channel configured, no token, or a Slack API error
@@ -113,6 +114,19 @@ def token():
             return r.stdout.strip()
     except (FileNotFoundError, subprocess.TimeoutExpired):
         pass
+    ref = config("SLACK_BOT_TOKEN_OP_REF")
+    if ref:
+        try:
+            account = config("OP_ACCOUNT")
+            cmd = ["op", "read"] + (["--account", account] if account else []) + [ref]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+            if r.returncode == 0 and r.stdout.strip():
+                return r.stdout.strip()
+            print(f"release-gate: op read failed (exit {r.returncode}): {r.stderr.strip()[:300]}", file=sys.stderr)
+        except subprocess.TimeoutExpired:
+            print("release-gate: op read did not answer in 20 s", file=sys.stderr)
+        except OSError as exc:
+            print(f"release-gate: op could not run ({exc.__class__.__name__})", file=sys.stderr)
     try:
         with open(LEGACY_TOKEN_FILE) as fh:
             return fh.read().strip()
@@ -193,7 +207,7 @@ def main():
         cannot_check(f"{args.repo} is release-gated but PR_MERGE_RELEASE_CHANNEL is not set")
     tok = token()
     if not tok:
-        cannot_check(f"no Slack token (SLACK_BOT_TOKEN, keychain {KEYCHAIN_SERVICE}, or {LEGACY_TOKEN_FILE})")
+        cannot_check(f"no Slack token (SLACK_BOT_TOKEN, keychain {KEYCHAIN_SERVICE}, SLACK_BOT_TOKEN_OP_REF, or {LEGACY_TOKEN_FILE})")
 
     tz = None
     if args.since is not None:
