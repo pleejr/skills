@@ -245,5 +245,35 @@ fresh
 out="$(GITHUB_OUTAGE_SLACK_CHANNEL='' "$A" --start)"; case "$out" in CONFIG-ERROR*) pass=$((pass+1)) ;; *) echo "FAIL: missing channel: $out"; fail=$((fail+1)) ;; esac
 out="$("$A" --start --thread nope)"; case "$out" in CONFIG-ERROR*) pass=$((pass+1)) ;; *) echo "FAIL: bad thread: $out"; fail=$((fail+1)) ;; esac
 
+# 19. Live mode with fake op, curl and security: the token reaches curl only through
+# --config, never argv, and a hung op read is a CONFIG-ERROR within its timeout.
+fresh; reading major_outage none ""
+fake="$work/fake"; mkdir -p "$fake"; curl_log="$work/curl.log"; : >"$curl_log"
+printf '#!/bin/sh\n[ -n "${FAKE_OP_HANG:-}" ] && exec sleep 30\nprintf xoxb-fake-token-19\n' >"$fake/op"
+printf '#!/bin/sh\nexit 44\n' >"$fake/security"
+cat >"$fake/curl" <<'FAKE'
+#!/bin/bash
+prev=""; slack=0
+for a in "$@"; do
+  printf 'ARG %s\n' "$a" >>"$FAKE_CURL_LOG"
+  [ "$prev" = --config ] && { printf 'CONFIG '; cat "$a"; } >>"$FAKE_CURL_LOG"
+  case "$a" in *slack.com*) slack=1 ;; esac; prev="$a"
+done
+[ "$slack" = 1 ] && { printf '{"ok":true,"ts":"1792778982.890919"}'; exit 0; }
+exec /usr/bin/curl "$@"
+FAKE
+chmod +x "$fake/op" "$fake/security" "$fake/curl"
+live() { env -u SLACK_BOT_TOKEN PATH="$fake:$PATH" GITHUB_OUTAGE_DRY_RUN=0 FAKE_CURL_LOG="$curl_log" \
+  SLACK_BOT_TOKEN_OP_REF=op://Fake/item/credential "$@"; }
+out="$(live "$A" --start)"
+case "$out" in STARTED*) pass=$((pass+1)) ;; *) echo "FAIL: live start: $out"; fail=$((fail+1)) ;; esac
+for _ in $(seq 1 40); do grep -q '^CONFIG ' "$curl_log" && break; sleep 0.25; done
+if grep -q '^CONFIG header = "Authorization: Bearer xoxb-fake-token-19"' "$curl_log"; then pass=$((pass+1)); else echo "FAIL: token not handed to curl via --config"; fail=$((fail+1)); fi
+if grep '^ARG ' "$curl_log" | grep -q xoxb-fake-token-19; then echo "FAIL: token on curl argv"; fail=$((fail+1)); else pass=$((pass+1)); fi
+fresh
+start_s=$(date +%s); out="$(live env FAKE_OP_HANG=1 GITHUB_OUTAGE_OP_TIMEOUT=2 "$A" --start)"; rc=$?
+if [ "$rc" = 2 ] && [ $(( $(date +%s) - start_s )) -lt 10 ]; then pass=$((pass+1)); else echo "FAIL: hung op gave rc=$rc out=$out"; fail=$((fail+1)); fi
+fresh
+
 echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]

@@ -54,7 +54,7 @@ MIN_INTERVAL="${GITHUB_OUTAGE_MIN_INTERVAL:-60}"  # override for tests only
 KEYCHAIN_SERVICE=claude-slack-bot-token
 MAX_FAILS=3
 
-mode=""; thread_arg=""; incidents_arg=""; channel=""; components=""; interval=""; nonce=""
+token_fd=""; mode=""; thread_arg=""; incidents_arg=""; channel=""; components=""; interval=""; nonce=""
 
 usage() {
   cat <<'EOF'
@@ -84,6 +84,7 @@ while [ $# -gt 0 ]; do
         --nonce) nonce="$2" ;;
       esac
       shift ;;
+    --token-fd) token_fd=3 ;;   # internal: --start passes the token on fd 3
     -h|--help) usage; exit 0 ;;
     *) echo "CONFIG-ERROR unknown argument: $1"; usage >&2; exit 2 ;;
   esac
@@ -193,10 +194,11 @@ slack_token() {
   local ref; ref="$(resolve "" SLACK_BOT_TOKEN_OP_REF "")"
   if [ -n "$ref" ] && command -v op >/dev/null 2>&1; then
     # Bounded: a locked 1Password can wait on an approval nobody sees, and the detached
-    # loop would then hold the lock and post nothing. OP_ACCOUNT, if set, pins the account.
-    local to=() t
-    if command -v timeout >/dev/null 2>&1; then to=(timeout 20); elif command -v gtimeout >/dev/null 2>&1; then to=(gtimeout 20); else to=(perl -e 'alarm shift; exec @ARGV or exit 127' 20); fi
-    t="$(${to[@]+"${to[@]}"} op read "$ref")" && [ -n "$t" ] && { printf '%s' "$t"; return 0; }
+    # loop would then hold the lock and post nothing. OP_ACCOUNT (env or config) pins the account.
+    local to=() acct=() t secs="${GITHUB_OUTAGE_OP_TIMEOUT:-20}"   # override for tests only
+    if command -v timeout >/dev/null 2>&1; then to=(timeout "$secs"); elif command -v gtimeout >/dev/null 2>&1; then to=(gtimeout "$secs"); else to=(perl -e 'alarm shift; exec @ARGV or exit 127' "$secs"); fi
+    t="$(resolve "" OP_ACCOUNT "")"; [ -n "$t" ] && acct=(--account "$t")
+    t="$(${to[@]+"${to[@]}"} op read ${acct[@]+"${acct[@]}"} "$ref")" && [ -n "$t" ] && { printf '%s' "$t"; return 0; }
     echo "slack_token: op read of SLACK_BOT_TOKEN_OP_REF failed or timed out" >&2
   fi
   command -v security >/dev/null 2>&1 || return 1
@@ -220,7 +222,7 @@ if [ "$mode" = start ]; then
   fi
   # The lock is never touched here: only a --run process takes or clears it.
   nonce="$$.$RANDOM"; outcome="$state_dir/outcome.$nonce"
-  args=(--run --nonce "$nonce" --channel "$channel" --components "$components" --interval "$interval")
+  args=(--run --token-fd --nonce "$nonce" --channel "$channel" --components "$components" --interval "$interval")
   [ -n "$thread_arg" ] && args+=(--thread "$thread_arg")
   # Own session and process group: a signal to the caller's group (a closing
   # session, an aborted tool call) never reaches the announcer.
@@ -280,7 +282,7 @@ notify_operator() {
 if [ "$dry_run" != 1 ]; then
   # --start hands the token over on fd 3; a --run started some other way reads it itself.
   token=""
-  if { true <&3; } 2>/dev/null; then token="$(cat <&3)"; exec 3<&-; fi
+  if [ "$token_fd" = 3 ]; then token="$(cat <&3)"; exec 3<&-; fi
   [ -n "$token" ] || token="$(slack_token)" || token=""
   if [ -z "$token" ]; then
     report "CONFIG-ERROR no Slack bot token"; log "CONFIG-ERROR no Slack bot token"

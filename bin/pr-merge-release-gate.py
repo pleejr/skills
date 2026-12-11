@@ -108,7 +108,9 @@ def token():
     ref = config("SLACK_BOT_TOKEN_OP_REF")
     if ref:
         try:
-            r = subprocess.run(["op", "read", ref], capture_output=True, text=True, timeout=20)
+            account = config("OP_ACCOUNT")
+            cmd = ["op", "read"] + (["--account", account] if account else []) + [ref]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
             if r.returncode == 0 and r.stdout.strip():
                 return r.stdout.strip()
             print(f"release-gate: op read failed (exit {r.returncode}): {r.stderr.strip()[:300]}", file=sys.stderr)
