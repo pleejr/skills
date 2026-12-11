@@ -207,7 +207,7 @@ def main():
         cannot_check(f"{args.repo} is release-gated but PR_MERGE_RELEASE_CHANNEL is not set")
     tok = token()
     if not tok:
-        cannot_check(f"no Slack token (SLACK_BOT_TOKEN, SLACK_BOT_TOKEN_OP_REF, keychain {KEYCHAIN_SERVICE}, or {LEGACY_TOKEN_FILE})")
+        cannot_check(f"no Slack token (SLACK_BOT_TOKEN, keychain {KEYCHAIN_SERVICE}, SLACK_BOT_TOKEN_OP_REF, or {LEGACY_TOKEN_FILE})")
 
     tz = None
     if args.since is not None:

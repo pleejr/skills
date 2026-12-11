@@ -220,7 +220,7 @@ if [ "$mode" = start ]; then
   # process gets it on inherited fd 3, never through argv or its environment.
   tok=""
   if [ "$dry_run" != 1 ] && ! tok="$(slack_token)"; then
-    echo "CONFIG-ERROR no Slack bot token (SLACK_BOT_TOKEN, SLACK_BOT_TOKEN_OP_REF, or keychain $KEYCHAIN_SERVICE)"; exit 2
+    echo "CONFIG-ERROR no Slack bot token (SLACK_BOT_TOKEN, keychain $KEYCHAIN_SERVICE, or SLACK_BOT_TOKEN_OP_REF)"; exit 2
   fi
   # The lock is never touched here: only a --run process takes or clears it.
   nonce="$$.$RANDOM"; outcome="$state_dir/outcome.$nonce"
