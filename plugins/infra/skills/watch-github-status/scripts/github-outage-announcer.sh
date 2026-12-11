@@ -195,7 +195,7 @@ slack_token() {
     # Bounded: a locked 1Password can wait on an approval nobody sees, and the detached
     # loop would then hold the lock and post nothing. OP_ACCOUNT, if set, pins the account.
     local to=() t
-    if command -v timeout >/dev/null 2>&1; then to=(timeout 20); elif command -v gtimeout >/dev/null 2>&1; then to=(gtimeout 20); fi
+    if command -v timeout >/dev/null 2>&1; then to=(timeout 20); elif command -v gtimeout >/dev/null 2>&1; then to=(gtimeout 20); else to=(perl -e 'alarm shift; exec @ARGV or exit 127' 20); fi
     t="$(${to[@]+"${to[@]}"} op read "$ref")" && [ -n "$t" ] && { printf '%s' "$t"; return 0; }
     echo "slack_token: op read of SLACK_BOT_TOKEN_OP_REF failed or timed out" >&2
   fi
