@@ -116,8 +116,8 @@ def token():
             print(f"release-gate: op read failed (exit {r.returncode}): {r.stderr.strip()[:300]}", file=sys.stderr)
         except subprocess.TimeoutExpired:
             print("release-gate: op read did not answer in 20 s", file=sys.stderr)
-        except OSError:
-            pass
+        except OSError as exc:
+            print(f"release-gate: op could not run ({exc.__class__.__name__})", file=sys.stderr)
     try:
         r = subprocess.run(
             ["/usr/bin/security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"],

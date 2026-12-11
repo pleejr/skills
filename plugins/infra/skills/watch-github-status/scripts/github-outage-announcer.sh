@@ -209,16 +209,16 @@ slack_token() {
 
 # ---------------------------------------------------------------- --start
 if [ "$mode" = start ]; then
+  add_incidents
+  if pid="$(owner_pid)"; then
+    echo "DEFERRED announcer pid=$pid already owns $(cat "$thread_file" 2>/dev/null || echo 'the announcement') — this session posts nothing"
+    exit 0
+  fi
   # Read the token once, here, where a slow 1Password read is waited on; the --run
   # process gets it on inherited fd 3, never through argv or its environment.
   tok=""
   if [ "$dry_run" != 1 ] && ! tok="$(slack_token)"; then
     echo "CONFIG-ERROR no Slack bot token (SLACK_BOT_TOKEN, SLACK_BOT_TOKEN_OP_REF, or keychain $KEYCHAIN_SERVICE)"; exit 2
-  fi
-  add_incidents
-  if pid="$(owner_pid)"; then
-    echo "DEFERRED announcer pid=$pid already owns $(cat "$thread_file" 2>/dev/null || echo 'the announcement') — this session posts nothing"
-    exit 0
   fi
   # The lock is never touched here: only a --run process takes or clears it.
   nonce="$$.$RANDOM"; outcome="$state_dir/outcome.$nonce"
