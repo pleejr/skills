@@ -250,7 +250,7 @@ out="$("$A" --start --thread nope)"; case "$out" in CONFIG-ERROR*) pass=$((pass+
 # --config, never argv, and a hung op read is a CONFIG-ERROR within its timeout.
 fresh; reading major_outage none ""
 fake="$work/fake"; mkdir -p "$fake"; curl_log="$work/curl.log"; : >"$curl_log"
-printf '#!/bin/sh\ntrap "" ALRM\n[ -n "${FAKE_OP_HANG:-}" ] && { sleep 30; exit 0; }\nprintf xoxb-fake-token-19\n' >"$fake/op"
+printf '#!/bin/sh\n[ -n "${FAKE_OP_HANG:-}" ] && exec perl -e '"'"'$SIG{ALRM}="IGNORE"; sleep 30'"'"'\nprintf xoxb-fake-token-19\n' >"$fake/op"   # one process, ignoring ALRM, like the real op
 printf '#!/bin/sh\nexit 44\n' >"$fake/security"
 cat >"$fake/curl" <<'FAKE'
 #!/bin/bash
