@@ -207,7 +207,10 @@ slack_token() {
 
 # ---------------------------------------------------------------- --start
 if [ "$mode" = start ]; then
-  if [ "$dry_run" != 1 ] && ! slack_token >/dev/null; then
+  # Read the token once, here, where a slow 1Password read is waited on; the --run
+  # process gets it on inherited fd 3, never through argv or its environment.
+  tok=""
+  if [ "$dry_run" != 1 ] && ! tok="$(slack_token)"; then
     echo "CONFIG-ERROR no Slack bot token (SLACK_BOT_TOKEN, SLACK_BOT_TOKEN_OP_REF, or keychain $KEYCHAIN_SERVICE)"; exit 2
   fi
   add_incidents
@@ -221,7 +224,8 @@ if [ "$mode" = start ]; then
   [ -n "$thread_arg" ] && args+=(--thread "$thread_arg")
   # Own session and process group: a signal to the caller's group (a closing
   # session, an aborted tool call) never reaches the announcer.
-  nohup perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' "$SELF" "${args[@]}" >>"$log" 2>&1 </dev/null &
+  nohup perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' "$SELF" "${args[@]}" >>"$log" 2>&1 </dev/null 3< <(printf '%s' "$tok") &
+  tok=""
   disown 2>/dev/null || true
   # Wait at most 10 s for the first outcome; the announcer carries on regardless.
   for _ in $(seq 1 20); do
@@ -263,11 +267,6 @@ nap() {
 }
 log "announcer started pid=$$ channel=$channel interval=${interval}s components=$components"
 
-if [ "$dry_run" != 1 ]; then
-  token="$(slack_token)" || { report "CONFIG-ERROR no Slack bot token"; log "CONFIG-ERROR no Slack bot token"; exit 2; }
-  unset SLACK_BOT_TOKEN   # curl and the notify command never inherit it
-fi
-
 notify_operator() {
   log "NOTIFY $1"
   [ -n "$notify_cmd" ] || return 0
@@ -277,6 +276,19 @@ notify_operator() {
   perl -e '$p = fork // exit 127; if (!$p) { setpgrp; exec @ARGV or exit 127 }
     $SIG{ALRM} = sub { kill KILL => -$p; exit 124 }; alarm 10; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' $notify_cmd "github-outage-announcer: $1" >/dev/null 2>&1 9>&- || log "notify command failed: $notify_cmd"
 }
+
+if [ "$dry_run" != 1 ]; then
+  # --start hands the token over on fd 3; a --run started some other way reads it itself.
+  token=""
+  if { true <&3; } 2>/dev/null; then token="$(cat <&3)"; exec 3<&-; fi
+  [ -n "$token" ] || token="$(slack_token)" || token=""
+  if [ -z "$token" ]; then
+    report "CONFIG-ERROR no Slack bot token"; log "CONFIG-ERROR no Slack bot token"
+    notify_operator "announcer could not read the Slack bot token and stopped; nothing was posted"
+    exit 2
+  fi
+  unset SLACK_BOT_TOKEN   # curl and the notify command never inherit it
+fi
 
 # A thread is resumed only while it is current: its snapshot was written within
 # three intervals, or an incident it tracks is still open. Otherwise a new
