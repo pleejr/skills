@@ -196,7 +196,7 @@ slack_token() {
     # Bounded: a locked 1Password can wait on an approval nobody sees, and the detached
     # loop would then hold the lock and post nothing. OP_ACCOUNT (env or config) pins the account.
     local to=() acct=() t secs="${GITHUB_OUTAGE_OP_TIMEOUT:-20}"   # override for tests only
-    if command -v timeout >/dev/null 2>&1; then to=(timeout "$secs"); elif command -v gtimeout >/dev/null 2>&1; then to=(gtimeout "$secs"); else to=(perl -e 'alarm shift; exec @ARGV or exit 127' "$secs"); fi
+    if command -v timeout >/dev/null 2>&1; then to=(timeout "$secs"); elif command -v gtimeout >/dev/null 2>&1; then to=(gtimeout "$secs"); else to=(perl -e '$t = shift; $p = fork // exit 127; if (!$p) { exec @ARGV or exit 127 } $SIG{ALRM} = sub { kill TERM => $p; exit 124 }; alarm $t; waitpid $p, 0; exit($? >> 8)' "$secs"); fi   # fork, then TERM the child: op (Go) ignores SIGALRM
     t="$(resolve "" OP_ACCOUNT "")"; [ -n "$t" ] && acct=(--account "$t")
     t="$(${to[@]+"${to[@]}"} op read ${acct[@]+"${acct[@]}"} "$ref")" && [ -n "$t" ] && { printf '%s' "$t"; return 0; }
     echo "slack_token: op read of SLACK_BOT_TOKEN_OP_REF failed or timed out" >&2
