@@ -192,7 +192,12 @@ slack_token() {
   if [ -n "${SLACK_BOT_TOKEN:-}" ]; then printf '%s' "$SLACK_BOT_TOKEN"; return 0; fi
   local ref; ref="$(resolve "" SLACK_BOT_TOKEN_OP_REF "")"
   if [ -n "$ref" ] && command -v op >/dev/null 2>&1; then
-    local t; t="$(op read "$ref" 2>/dev/null)" && [ -n "$t" ] && { printf '%s' "$t"; return 0; }
+    # Bounded: a locked 1Password can wait on an approval nobody sees, and the detached
+    # loop would then hold the lock and post nothing. OP_ACCOUNT, if set, pins the account.
+    local to=() t
+    if command -v timeout >/dev/null 2>&1; then to=(timeout 20); elif command -v gtimeout >/dev/null 2>&1; then to=(gtimeout 20); fi
+    t="$(${to[@]+"${to[@]}"} op read "$ref")" && [ -n "$t" ] && { printf '%s' "$t"; return 0; }
+    echo "slack_token: op read of SLACK_BOT_TOKEN_OP_REF failed or timed out" >&2
   fi
   command -v security >/dev/null 2>&1 || return 1
   security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$USER" -w 2>/dev/null

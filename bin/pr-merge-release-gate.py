@@ -108,10 +108,13 @@ def token():
     ref = config("SLACK_BOT_TOKEN_OP_REF")
     if ref:
         try:
-            r = subprocess.run(["op", "read", ref], capture_output=True, text=True, timeout=60)
+            r = subprocess.run(["op", "read", ref], capture_output=True, text=True, timeout=20)
             if r.returncode == 0 and r.stdout.strip():
                 return r.stdout.strip()
-        except (FileNotFoundError, subprocess.TimeoutExpired):
+            print(f"release-gate: op read failed (exit {r.returncode}): {r.stderr.strip()[:300]}", file=sys.stderr)
+        except subprocess.TimeoutExpired:
+            print("release-gate: op read did not answer in 20 s", file=sys.stderr)
+        except OSError:
             pass
     try:
         r = subprocess.run(
