@@ -199,7 +199,8 @@ slack_token() {
     # Bounded: a locked 1Password can wait on an approval nobody sees, and the detached
     # loop would then hold the lock and post nothing. OP_ACCOUNT (env or config) pins the account.
     local to=() acct=() t secs="${GITHUB_OUTAGE_OP_TIMEOUT:-20}"   # override for tests only
-    if command -v timeout >/dev/null 2>&1; then to=(timeout "$secs"); elif command -v gtimeout >/dev/null 2>&1; then to=(gtimeout "$secs"); else to=(perl -e '$t = shift; $p = fork // exit 127; if (!$p) { exec @ARGV or exit 127 } $SIG{ALRM} = sub { kill TERM => $p; exit 124 }; alarm $t; waitpid $p, 0; exit($? >> 8)' "$secs"); fi   # fork, then TERM the child: op (Go) ignores SIGALRM
+    [[ "$secs" =~ ^[1-9][0-9]*$ ]] || secs=20
+    if command -v timeout >/dev/null 2>&1; then to=(timeout "$secs"); elif command -v gtimeout >/dev/null 2>&1; then to=(gtimeout "$secs"); else to=(perl -e '$t = shift; $p = fork // exit 127; if (!$p) { exec @ARGV or exit 127 } $SIG{ALRM} = sub { kill TERM => $p; sleep 2; kill KILL => $p; exit 124 }; alarm $t; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$secs"); fi   # fork, TERM then KILL the child: op (Go) ignores SIGALRM
     t="$(resolve "" OP_ACCOUNT "")"; [ -n "$t" ] && acct=(--account "$t")
     t="$(${to[@]+"${to[@]}"} op read ${acct[@]+"${acct[@]}"} "$ref")" && [ -n "$t" ] && { printf '%s' "$t"; return 0; }
     echo "slack_token: op read of SLACK_BOT_TOKEN_OP_REF failed or timed out" >&2
@@ -217,7 +218,8 @@ if [ "$mode" = start ]; then
     exit 0
   fi
   # Read the token once, here, where a slow 1Password read is waited on; the --run
-  # process gets it on inherited fd 3, never through argv or its environment.
+  # process gets it on inherited fd 3, never through argv. A SLACK_BOT_TOKEN already in the
+  # caller's environment is inherited as-is (and unset in --run before any child starts).
   tok=""
   if [ "$dry_run" != 1 ] && ! tok="$(slack_token)"; then
     echo "CONFIG-ERROR no Slack bot token (SLACK_BOT_TOKEN, keychain $KEYCHAIN_SERVICE, or SLACK_BOT_TOKEN_OP_REF)"; exit 2
