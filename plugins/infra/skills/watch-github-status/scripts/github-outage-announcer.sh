@@ -200,7 +200,7 @@ slack_token() {
     # loop would then hold the lock and post nothing. OP_ACCOUNT (env or config) pins the account.
     local to=() acct=() t secs="${GITHUB_OUTAGE_OP_TIMEOUT:-20}"   # override for tests only
     [[ "$secs" =~ ^[1-9][0-9]*$ ]] || secs=20
-    if command -v timeout >/dev/null 2>&1; then to=(timeout "$secs"); elif command -v gtimeout >/dev/null 2>&1; then to=(gtimeout "$secs"); else to=(perl -e '$t = shift; $p = fork // exit 127; if (!$p) { exec @ARGV or exit 127 } $SIG{ALRM} = sub { kill TERM => $p; sleep 2; kill KILL => $p; exit 124 }; alarm $t; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$secs"); fi   # fork, TERM then KILL the child: op (Go) ignores SIGALRM
+    if command -v timeout >/dev/null 2>&1; then to=(timeout --foreground -k 5 "$secs"); elif command -v gtimeout >/dev/null 2>&1; then to=(gtimeout --foreground -k 5 "$secs"); else to=(perl -e '$t = shift; $p = fork // exit 127; if (!$p) { exec @ARGV or exit 127 } $SIG{ALRM} = sub { kill TERM => $p; sleep 2; kill KILL => $p; exit 124 }; alarm $t; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$secs"); fi   # fork, TERM then KILL the child: op (Go) ignores SIGALRM
     t="$(resolve "" OP_ACCOUNT "")"; [ -n "$t" ] && acct=(--account "$t")
     t="$(${to[@]+"${to[@]}"} op read ${acct[@]+"${acct[@]}"} "$ref")" && [ -n "$t" ] && { printf '%s' "$t"; return 0; }
     echo "slack_token: op read of SLACK_BOT_TOKEN_OP_REF failed or timed out" >&2

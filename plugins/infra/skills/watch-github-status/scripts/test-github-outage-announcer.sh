@@ -3,6 +3,7 @@
 # fixture readings in dry-run mode (nothing reaches Slack) and check each post.
 # Usage: test-github-outage-announcer.sh   (exit 0 = all checks passed)
 set -uo pipefail
+unset GITHUB_OUTAGE_NOTIFY_CMD SLACK_BOT_TOKEN SLACK_BOT_TOKEN_OP_REF OP_ACCOUNT   # never reach a real notifier or account
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 A="$here/github-outage-announcer.sh"
 work="$(mktemp -d)"; trap 'cp "$work/state/log" "${KEEP_LOG:-/dev/null}" 2>/dev/null; GITHUB_OUTAGE_STATE_DIR="$work/state" "$A" --stop >/dev/null 2>&1; rm -rf "$work"' EXIT
@@ -260,7 +261,8 @@ for a in "$@"; do
   case "$a" in *slack.com*) slack=1 ;; esac; prev="$a"
 done
 [ "$slack" = 1 ] && { printf '{"ok":true,"ts":"1792778982.890919"}'; exit 0; }
-exec /usr/bin/curl "$@"
+case " $* " in *" file://"*) exec /usr/bin/curl "$@" ;; esac
+echo "fake curl: refusing a non-file, non-Slack URL" >&2; exit 7
 FAKE
 chmod +x "$fake/op" "$fake/security" "$fake/curl"
 live() { env -u SLACK_BOT_TOKEN PATH="$fake:$PATH" GITHUB_OUTAGE_DRY_RUN=0 FAKE_CURL_LOG="$curl_log" \
