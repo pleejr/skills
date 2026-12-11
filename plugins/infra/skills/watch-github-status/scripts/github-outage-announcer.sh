@@ -192,7 +192,7 @@ fi
 slack_token() {
   if [ -n "${SLACK_BOT_TOKEN:-}" ]; then printf '%s' "$SLACK_BOT_TOKEN"; return 0; fi
   if command -v security >/dev/null 2>&1; then
-    local kc; kc="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$USER" -w 2>/dev/null)" && [ -n "$kc" ] && { printf '%s' "$kc"; return 0; }
+    local kc; kc="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -w 2>/dev/null)" && [ -n "$kc" ] && { printf '%s' "$kc"; return 0; }
   fi
   local ref; ref="$(resolve "" SLACK_BOT_TOKEN_OP_REF "")"
   if [ -n "$ref" ] && command -v op >/dev/null 2>&1; then
@@ -219,7 +219,7 @@ if [ "$mode" = start ]; then
   fi
   # Read the token once, here, where a slow 1Password read is waited on; the --run
   # process gets it on inherited fd 3, never through argv. A SLACK_BOT_TOKEN already in the
-  # caller's environment is inherited as-is (and unset in --run before any child starts).
+  # caller's environment is inherited as-is; --run unsets it once the token is read.
   tok=""
   if [ "$dry_run" != 1 ] && ! tok="$(slack_token)"; then
     echo "CONFIG-ERROR no Slack bot token (SLACK_BOT_TOKEN, keychain $KEYCHAIN_SERVICE, or SLACK_BOT_TOKEN_OP_REF)"; exit 2
