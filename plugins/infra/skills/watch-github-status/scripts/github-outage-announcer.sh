@@ -40,8 +40,8 @@
 #   GITHUB_OUTAGE_NOTIFY_CMD     absolute path plus space-separated arguments (no quoting,
 #                                no ~), given one more text argument; run when the
 #                                announcer gives up or cannot post; for the operator, never the channel
-# Slack token: $SLACK_BOT_TOKEN, else `op read` of SLACK_BOT_TOKEN_OP_REF (env or
-# skill-config.env), else the login keychain item claude-slack-bot-token.
+# Slack token: $SLACK_BOT_TOKEN, else the login keychain item claude-slack-bot-token,
+# else `op read` of SLACK_BOT_TOKEN_OP_REF (env or skill-config.env).
 # GITHUB_OUTAGE_DRY_RUN=1 prints each post to the log instead of sending it and reads no token.
 # GITHUB_OUTAGE_TEST_FAIL_FIRST_REPLY=1 (tests only, dry run only) fails the first reply once.
 set -uo pipefail
@@ -191,6 +191,9 @@ fi
 
 slack_token() {
   if [ -n "${SLACK_BOT_TOKEN:-}" ]; then printf '%s' "$SLACK_BOT_TOKEN"; return 0; fi
+  if command -v security >/dev/null 2>&1; then
+    local kc; kc="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$USER" -w 2>/dev/null)" && [ -n "$kc" ] && { printf '%s' "$kc"; return 0; }
+  fi
   local ref; ref="$(resolve "" SLACK_BOT_TOKEN_OP_REF "")"
   if [ -n "$ref" ] && command -v op >/dev/null 2>&1; then
     # Bounded: a locked 1Password can wait on an approval nobody sees, and the detached
@@ -201,8 +204,7 @@ slack_token() {
     t="$(${to[@]+"${to[@]}"} op read ${acct[@]+"${acct[@]}"} "$ref")" && [ -n "$t" ] && { printf '%s' "$t"; return 0; }
     echo "slack_token: op read of SLACK_BOT_TOKEN_OP_REF failed or timed out" >&2
   fi
-  command -v security >/dev/null 2>&1 || return 1
-  security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$USER" -w 2>/dev/null
+  return 1
 }
 
 { mkdir -p "$state_dir" && chmod 700 "$state_dir"; } || { echo "CONFIG-ERROR cannot create $state_dir"; exit 2; }

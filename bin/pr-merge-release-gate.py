@@ -25,9 +25,9 @@ or ~/.claude; values are read literally):
   PR_MERGE_RELEASE_CHANNEL     the release channel's ID (the bot must be a member)
 A repo not listed is not gated. The code carries no repo or channel names.
 
-Token: SLACK_BOT_TOKEN, then `op read` of SLACK_BOT_TOKEN_OP_REF (a 1Password reference,
-from the environment or the config file), then the macOS keychain item
-claude-slack-bot-token, then the .slack-bot-token file in the same config dir. It needs channels:history (groups:history for a private channel).
+Token: SLACK_BOT_TOKEN, then the macOS keychain item claude-slack-bot-token, then
+`op read` of SLACK_BOT_TOKEN_OP_REF (a 1Password reference, from the environment or the
+config file), then the .slack-bot-token file in the same config dir. It needs channels:history (groups:history for a private channel).
 The token is never printed.
 
 Fails closed: a gated repo with no channel configured, no token, or a Slack API error
@@ -105,6 +105,15 @@ def config(key):
 def token():
     if os.environ.get("SLACK_BOT_TOKEN"):
         return os.environ["SLACK_BOT_TOKEN"]
+    try:
+        r = subprocess.run(
+            ["/usr/bin/security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        pass
     ref = config("SLACK_BOT_TOKEN_OP_REF")
     if ref:
         try:
@@ -118,15 +127,6 @@ def token():
             print("release-gate: op read did not answer in 20 s", file=sys.stderr)
         except OSError as exc:
             print(f"release-gate: op could not run ({exc.__class__.__name__})", file=sys.stderr)
-    try:
-        r = subprocess.run(
-            ["/usr/bin/security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"],
-            capture_output=True, text=True, timeout=10,
-        )
-        if r.returncode == 0 and r.stdout.strip():
-            return r.stdout.strip()
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        pass
     try:
         with open(LEGACY_TOKEN_FILE) as fh:
             return fh.read().strip()
