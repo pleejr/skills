@@ -25,8 +25,9 @@ or ~/.claude; values are read literally):
   PR_MERGE_RELEASE_CHANNEL     the release channel's ID (the bot must be a member)
 A repo not listed is not gated. The code carries no repo or channel names.
 
-Token: SLACK_BOT_TOKEN, then the macOS keychain item claude-slack-bot-token, then
-the .slack-bot-token file in the same config dir. It needs channels:history (groups:history for a private channel).
+Token: SLACK_BOT_TOKEN, then `op read` of SLACK_BOT_TOKEN_OP_REF (a 1Password reference,
+from the environment or the config file), then the macOS keychain item
+claude-slack-bot-token, then the .slack-bot-token file in the same config dir. It needs channels:history (groups:history for a private channel).
 The token is never printed.
 
 Fails closed: a gated repo with no channel configured, no token, or a Slack API error
@@ -104,6 +105,14 @@ def config(key):
 def token():
     if os.environ.get("SLACK_BOT_TOKEN"):
         return os.environ["SLACK_BOT_TOKEN"]
+    ref = config("SLACK_BOT_TOKEN_OP_REF")
+    if ref:
+        try:
+            r = subprocess.run(["op", "read", ref], capture_output=True, text=True, timeout=60)
+            if r.returncode == 0 and r.stdout.strip():
+                return r.stdout.strip()
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            pass
     try:
         r = subprocess.run(
             ["/usr/bin/security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"],
@@ -193,7 +202,7 @@ def main():
         cannot_check(f"{args.repo} is release-gated but PR_MERGE_RELEASE_CHANNEL is not set")
     tok = token()
     if not tok:
-        cannot_check(f"no Slack token (SLACK_BOT_TOKEN, keychain {KEYCHAIN_SERVICE}, or {LEGACY_TOKEN_FILE})")
+        cannot_check(f"no Slack token (SLACK_BOT_TOKEN, SLACK_BOT_TOKEN_OP_REF, keychain {KEYCHAIN_SERVICE}, or {LEGACY_TOKEN_FILE})")
 
     tz = None
     if args.since is not None:

@@ -40,7 +40,8 @@
 #   GITHUB_OUTAGE_NOTIFY_CMD     absolute path plus space-separated arguments (no quoting,
 #                                no ~), given one more text argument; run when the
 #                                announcer gives up or cannot post; for the operator, never the channel
-# Slack token: $SLACK_BOT_TOKEN, else the login keychain item claude-slack-bot-token.
+# Slack token: $SLACK_BOT_TOKEN, else `op read` of SLACK_BOT_TOKEN_OP_REF (env or
+# skill-config.env), else the login keychain item claude-slack-bot-token.
 # GITHUB_OUTAGE_DRY_RUN=1 prints each post to the log instead of sending it and reads no token.
 # GITHUB_OUTAGE_TEST_FAIL_FIRST_REPLY=1 (tests only, dry run only) fails the first reply once.
 set -uo pipefail
@@ -189,6 +190,10 @@ fi
 
 slack_token() {
   if [ -n "${SLACK_BOT_TOKEN:-}" ]; then printf '%s' "$SLACK_BOT_TOKEN"; return 0; fi
+  local ref; ref="$(resolve "" SLACK_BOT_TOKEN_OP_REF "")"
+  if [ -n "$ref" ] && command -v op >/dev/null 2>&1; then
+    local t; t="$(op read "$ref" 2>/dev/null)" && [ -n "$t" ] && { printf '%s' "$t"; return 0; }
+  fi
   command -v security >/dev/null 2>&1 || return 1
   security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$USER" -w 2>/dev/null
 }
@@ -198,7 +203,7 @@ slack_token() {
 # ---------------------------------------------------------------- --start
 if [ "$mode" = start ]; then
   if [ "$dry_run" != 1 ] && ! slack_token >/dev/null; then
-    echo "CONFIG-ERROR no Slack bot token (SLACK_BOT_TOKEN or keychain $KEYCHAIN_SERVICE)"; exit 2
+    echo "CONFIG-ERROR no Slack bot token (SLACK_BOT_TOKEN, SLACK_BOT_TOKEN_OP_REF, or keychain $KEYCHAIN_SERVICE)"; exit 2
   fi
   add_incidents
   if pid="$(owner_pid)"; then
