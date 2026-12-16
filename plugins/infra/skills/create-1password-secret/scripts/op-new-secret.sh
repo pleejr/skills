@@ -6,8 +6,11 @@
 #                 [--tag <tag>]... [--once] [--allow-duplicate] [--check] [--staged]
 #
 # --check validates the arguments and exits (0 or 2) without a terminal; the stager runs it
-# in the session first. --staged is the stager's last word and does nothing: a value pasted
-# before Enter joins it, and the joined word is refused rather than stored.
+# in the session first; with --staged it also requires every metadata flag the type uses, so
+# a staged run has no prompt that shows typing. --staged is the stager's last word: a value
+# pasted before Enter usually joins it and is refused rather than stored. A paste before Enter
+# is shell input all the same (see SKILL.md, Boundaries): it is on screen and in shell history,
+# and shell syntax in it (; > | & $) acts before this script runs.
 #
 # Types and what each prompts for (hidden = no echo, entered twice unless --once):
 #   password        password (hidden)                              -> Password item
@@ -35,7 +38,7 @@ set -euo pipefail
 usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 VAULT="" TITLE="" TYPE="" NOTES="" USERNAME="" HOSTNAME_="" URL="" ONCE=0 DUP=0 CHECK=0 TAGS=()
-GOT_NOTES=0 GOT_USERNAME=0 GOT_HOSTNAME=0 GOT_URL=0 ERR=""
+GOT_NOTES=0 GOT_USERNAME=0 GOT_HOSTNAME=0 GOT_URL=0 ERR="" STAGED=0 JOINED=0
 # Argument errors are collected, not printed at once: in the pane they wait for the terminal
 # to be held (below), so a paste arriving after the error cannot reach the shell.
 err() { [ -n "$ERR" ] || ERR="$1"; }
@@ -53,7 +56,8 @@ while [ $# -gt 0 ]; do
     --once) ONCE=1; shift ;;
     --allow-duplicate) DUP=1; shift ;;
     --check) CHECK=1; shift ;;
-    --staged) shift ;;
+    --staged) STAGED=1; shift ;;
+    --staged?*) JOINED=1; err "a value was pasted before Enter and joined the command line"; shift ;;
     -h|--help) usage ;;
     *) err "unknown argument (not shown, in case it is a value pasted onto the command line)"; shift ;;
   esac
@@ -69,6 +73,16 @@ esac
 if [ "$TYPE" = basic-auth ] && [ "$GOT_USERNAME" = 1 ]; then case "$USERNAME" in *:*) err "a basic-auth username cannot contain ':' (RFC 7617)" ;; esac; fi
 command -v op >/dev/null || err "1Password CLI (op) not installed"
 command -v jq >/dev/null || err "jq not installed"
+
+# A staged run passes every metadata flag its type uses, so no prompt shows typing.
+if [ "$CHECK" = 1 ] && [ "$STAGED" = 1 ]; then
+  [ "$GOT_NOTES" = 1 ] || err "a staged run needs --notes (it may be empty)"
+  case "$TYPE" in
+    api-credential) [ "$GOT_USERNAME$GOT_HOSTNAME" = 11 ] || err "a staged api-credential needs --username and --hostname (either may be empty)" ;;
+    login) [ -n "$USERNAME" ] && [ "$GOT_URL" = 1 ] || err "a staged login needs a non-empty --username and --url (may be empty)" ;;
+    basic-auth) [ -n "$USERNAME" ] && [ "$GOT_HOSTNAME" = 1 ] || err "a staged basic-auth needs a non-empty --username and --hostname (may be empty)" ;;
+  esac
+fi
 
 if [ "$CHECK" = 1 ]; then
   [ -z "$ERR" ] || { echo "op-new-secret: $ERR" >&2; exit 2; }
@@ -104,6 +118,9 @@ hold_exit() {
   IFS= read -r -s __x </dev/tty || true
   exit "$1"
 }
+if [ "$JOINED" = 1 ]; then
+  hold_exit 2 "$ERR. That value was shown on screen and is in your shell history: remove that history line and treat the value as exposed."
+fi
 [ -z "$ERR" ] || hold_exit 2 "$ERR (see --help)"
 
 # Discard anything typed ahead, quietly, so it can never answer the next prompt.
@@ -182,7 +199,7 @@ op vault get "$VAULT" --format json </dev/null >/dev/null || hold_exit 4 "cannot
 
 if [ "$DUP" != 1 ]; then
   items="$(op item list --vault "$VAULT" --format json </dev/null)" || hold_exit 4 "cannot list items in \"$VAULT\""
-  existing="$(printf '%s' "$items" | T="$TITLE" jq -r 'first(.[] | select(.title == env.T) | .id) // empty')"
+  existing="$(printf '%s' "$items" | T="$TITLE" jq -r 'first(.[] | select(.title == env.T) | .id) // empty' 2>/dev/null)" || hold_exit 4 "could not read the item list for \"$VAULT\""
   [ -z "$existing" ] || hold_exit 5 "\"$TITLE\" already exists in $VAULT as $existing; pass --allow-duplicate to add another"
 fi
 

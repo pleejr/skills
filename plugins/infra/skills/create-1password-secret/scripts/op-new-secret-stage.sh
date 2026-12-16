@@ -38,9 +38,10 @@ for a in "$@"; do
 done
 
 # Validate in the session first, so an argument error shows here and never in the pane.
-"$TOOL" --check "$@" || exit 2
-# The last word is a bare --staged: a value pasted before Enter joins it and is refused,
-# instead of joining the last real argument and being stored as a tag or note.
+"$TOOL" --check "$@" --staged || exit 2
+# The last word is a bare --staged: a plain value pasted before Enter joins it and is refused,
+# instead of joining the last real argument and being stored as a tag or note. Shell syntax in
+# such a paste still acts before the script runs; that is the accepted risk of typed-not-run.
 cmd+=" --staged"
 
 if [ "${HERDR_ENV:-}" != 1 ] || ! command -v herdr >/dev/null 2>&1; then
@@ -50,7 +51,10 @@ if [ "${HERDR_ENV:-}" != 1 ] || ! command -v herdr >/dev/null 2>&1; then
 fi
 
 origin="$(herdr pane current 2>/dev/null | jq -r '.result.pane.pane_id // empty' || true)"
-out="$(herdr pane split --current --direction right --cwd "$PWD")" || { echo "op-new-secret-stage: herdr pane split failed" >&2; exit 1; }
+# A private empty directory, not the session's repo: a mispaste with a redirect then writes
+# there, never into a working tree where it could be committed.
+PANE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/op-new-secret.XXXXXX")" && chmod 700 "$PANE_DIR"
+out="$(herdr pane split --current --direction right --cwd "$PANE_DIR")" || { echo "op-new-secret-stage: herdr pane split failed" >&2; exit 1; }
 pane="$(jq -r '.result.pane.pane_id // empty' <<<"$out")"
 [ -n "$pane" ] || { echo "op-new-secret-stage: no pane id in: $out" >&2; exit 1; }
 
