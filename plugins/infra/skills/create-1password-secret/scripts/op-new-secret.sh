@@ -3,7 +3,11 @@
 #
 #   op-new-secret --vault <vault> --title <title> --type <type> [--notes <text>]
 #                 [--username <user>] [--hostname <host>] [--url <url>]
-#                 [--tag <tag>]... [--once] [--allow-duplicate]
+#                 [--tag <tag>]... [--once] [--allow-duplicate] [--check] [--staged]
+#
+# --check validates the arguments and exits (0 or 2) without a terminal; the stager runs it
+# in the session first. --staged is the stager's last word and does nothing: a value pasted
+# before Enter joins it, and the joined word is refused rather than stored.
 #
 # Types and what each prompts for (hidden = no echo, entered twice unless --once):
 #   password        password (hidden)                              -> Password item
@@ -28,51 +32,79 @@
 #       129 hang-up · 130 Ctrl-C · 131 Ctrl-\
 set -euo pipefail
 
-usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
-VAULT="" TITLE="" TYPE="" NOTES="" USERNAME="" HOSTNAME_="" URL="" ONCE=0 DUP=0 TAGS=()
-GOT_NOTES=0 GOT_USERNAME=0 GOT_HOSTNAME=0 GOT_URL=0
-needval() { [ $# -ge 2 ] || { echo "op-new-secret: $1 needs a value" >&2; usage; }; }
+VAULT="" TITLE="" TYPE="" NOTES="" USERNAME="" HOSTNAME_="" URL="" ONCE=0 DUP=0 CHECK=0 TAGS=()
+GOT_NOTES=0 GOT_USERNAME=0 GOT_HOSTNAME=0 GOT_URL=0 ERR=""
+# Argument errors are collected, not printed at once: in the pane they wait for the terminal
+# to be held (below), so a paste arriving after the error cannot reach the shell.
+err() { [ -n "$ERR" ] || ERR="$1"; }
 while [ $# -gt 0 ]; do
   case "$1" in
-    --vault) needval "$@"; VAULT="$2"; shift 2 ;;
-    --title) needval "$@"; TITLE="$2"; shift 2 ;;
-    --type) needval "$@"; TYPE="$2"; shift 2 ;;
-    --notes) needval "$@"; NOTES="$2"; GOT_NOTES=1; shift 2 ;;
-    --username) needval "$@"; USERNAME="$2"; GOT_USERNAME=1; shift 2 ;;
-    --hostname) needval "$@"; HOSTNAME_="$2"; GOT_HOSTNAME=1; shift 2 ;;
-    --url) needval "$@"; URL="$2"; GOT_URL=1; shift 2 ;;
-    --tag) needval "$@"; [ -z "$2" ] || TAGS+=("$2"); shift 2 ;;
+    --vault|--title|--type|--notes|--username|--hostname|--url|--tag)
+      if [ $# -lt 2 ]; then err "$1 needs a value"; shift; continue; fi
+      case "$1" in
+        --vault) VAULT="$2" ;; --title) TITLE="$2" ;; --type) TYPE="$2" ;;
+        --notes) NOTES="$2"; GOT_NOTES=1 ;; --username) USERNAME="$2"; GOT_USERNAME=1 ;;
+        --hostname) HOSTNAME_="$2"; GOT_HOSTNAME=1 ;; --url) URL="$2"; GOT_URL=1 ;;
+        --tag) case "$2" in *,*) err "a tag cannot contain a comma" ;; '') ;; *) TAGS+=("$2") ;; esac ;;
+      esac
+      shift 2 ;;
     --once) ONCE=1; shift ;;
     --allow-duplicate) DUP=1; shift ;;
+    --check) CHECK=1; shift ;;
+    --staged) shift ;;
     -h|--help) usage ;;
-    *) echo "op-new-secret: unknown argument (not shown, in case it is a value pasted onto the command line)" >&2; usage ;;
+    *) err "unknown argument (not shown, in case it is a value pasted onto the command line)"; shift ;;
   esac
 done
+case "$TYPE" in password|api-credential|login|basic-auth) ;; *) err "--type must be password, api-credential, login, or basic-auth" ;; esac
+[ -n "$VAULT" ] && [ -n "$TITLE" ] || err "--vault and --title are required"
+# Refuse a flag the type does not store, rather than preview a field that is then dropped.
+case "$TYPE" in
+  password) [ "$GOT_USERNAME$GOT_HOSTNAME$GOT_URL" = 000 ] || err "a password item takes no --username, --hostname, or --url" ;;
+  api-credential|basic-auth) [ "$GOT_URL" = 0 ] || err "a $TYPE item takes no --url" ;;
+  login) [ "$GOT_HOSTNAME" = 0 ] || err "a login item takes no --hostname" ;;
+esac
+if [ "$TYPE" = basic-auth ] && [ "$GOT_USERNAME" = 1 ]; then case "$USERNAME" in *:*) err "a basic-auth username cannot contain ':' (RFC 7617)" ;; esac; fi
+command -v op >/dev/null || err "1Password CLI (op) not installed"
+command -v jq >/dev/null || err "jq not installed"
 
-case "$TYPE" in password|api-credential|login|basic-auth) ;; *) echo "op-new-secret: --type must be password, api-credential, login, or basic-auth" >&2; usage ;; esac
-[ -n "$VAULT" ] && [ -n "$TITLE" ] || { echo "op-new-secret: --vault and --title are required" >&2; usage; }
-if [ "$TYPE" = basic-auth ] && [ "$GOT_USERNAME" = 1 ]; then case "$USERNAME" in *:*) echo "op-new-secret: a basic-auth username cannot contain ':' (RFC 7617)" >&2; exit 2 ;; esac; fi
-command -v op >/dev/null || { echo "op-new-secret: 1Password CLI (op) not installed" >&2; exit 4; }
-command -v jq >/dev/null || { echo "op-new-secret: jq not installed" >&2; exit 1; }
-if ! { exec 3</dev/tty && [ -t 3 ]; } 2>/dev/null; then echo "op-new-secret: no terminal; run this in a terminal pane, not through a Claude Code \`!\` command" >&2; exit 3; fi
+if [ "$CHECK" = 1 ]; then
+  [ -z "$ERR" ] || { echo "op-new-secret: $ERR" >&2; exit 2; }
+  exit 0
+fi
+
+if ! { exec 3</dev/tty && [ -t 3 ]; } 2>/dev/null; then echo "op-new-secret: ${ERR:-no terminal; run this in a terminal pane, not through a Claude Code \`!\` command}" >&2; exit 3; fi
 exec 3<&-
 # bash 3.2 leaves echo off when Ctrl-C lands in a hidden read; put the terminal back on any exit.
 STTY_SAVED="$(stty -g </dev/tty 2>/dev/null || true)"
-# On exit, first discard anything still typed ahead: an early exit (vault refused, duplicate
-# title) would otherwise hand a pasted value to the shell as its next command and history line.
+# On exit, first discard anything still typed ahead: an early exit would otherwise hand a
+# pasted value to the shell as its next command and history line.
 trap '{ stty -echo -icanon min 0 time 0; cat >/dev/null; } </dev/tty 2>/dev/null; [ -z "$STTY_SAVED" ] || stty "$STTY_SAVED" </dev/tty 2>/dev/null' EXIT
 trap 'exit 130' INT TERM
 trap 'exit 131' QUIT
 trap 'exit 129' HUP
-# Ignore Ctrl-Z: after a suspend the shell turns echo back on and `fg` resumes a hidden read
-# with echo on, showing the paste. Ctrl-C still cancels.
+# Ctrl-Z: after a suspend the shell turns echo back on and `fg` resumes a hidden read with echo
+# on, showing the paste. The trap covers this script; the stty below (susp undef) stops the
+# terminal sending it at all, which also covers op and other children. Ctrl-C still cancels.
 trap '' TSTP TTIN TTOU
 noinput() { echo "op-new-secret: no input from the terminal" >&2; exit 3; }
 
 # Echo stays off from here to exit: read -s turns it back on as it returns, so per-read hiding
 # left gaps where the rest of a paste, or text typed while 1Password authorizes, was shown.
-stty -echo </dev/tty
+stty -echo susp undef dsusp undef </dev/tty
+
+# Every exit before the secret is stored ends here: say why, then hold the terminal until Enter,
+# reading with echo off and discarding, so a value pasted late never reaches the shell.
+hold_exit() {
+  local __x
+  echo "op-new-secret: $2" >&2
+  echo "Nothing was written. Press Enter to close." >/dev/tty
+  IFS= read -r -s __x </dev/tty || true
+  exit "$1"
+}
+[ -z "$ERR" ] || hold_exit 2 "$ERR (see --help)"
 
 # Discard anything typed ahead, quietly, so it can never answer the next prompt.
 flush_input() {
@@ -80,7 +112,15 @@ flush_input() {
   while IFS= read -r -s -n 1 -t "$__t" __x </dev/tty; do :; done
 }
 
-# Visible prompt (metadata, y/N): echo on for its own line only.
+# Yes/no prompt, read with echo off; only the interpreted answer is shown.
+ask_yn() {
+  local __v
+  flush_input
+  IFS= read -r -s -p "$1" __v </dev/tty || noinput
+  case "$__v" in y|Y|yes|YES|Yes) echo "yes" >/dev/tty; return 0 ;; *) echo "no" >/dev/tty; return 1 ;; esac
+}
+
+# Visible prompt (metadata): echo on for its own line only.
 ask() {
   local __v
   flush_input
@@ -126,10 +166,10 @@ ask_secret() {
       fi
       [ "$a" = "$b" ] || { echo "  the two entries differ; try again" >/dev/tty; continue; }
     fi
+    case "$a" in $'\xef\xbb\xbf'*) echo "  that entry starts with a byte-order mark; paste it again" >/dev/tty; continue ;; esac
     if ! printf '%s' "$a" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then echo "  not valid UTF-8; try again" >/dev/tty; continue; fi
     if [[ "$a" =~ ^[[:space:]] || "$a" =~ [[:space:]]$ ]]; then
-      ans="$(ask '  value starts or ends with whitespace; keep it as entered? [y/N] ')" || exit $?
-      case "$ans" in y|Y|yes|YES|Yes) ;; *) continue ;; esac
+      ask_yn '  value starts or ends with whitespace; keep it as entered? [y/N] ' || continue
     fi
     printf '%s' "$a"; return 0
   done
@@ -138,12 +178,12 @@ ask_secret() {
 # No `timeout` around op: it moves op into a background process group, where op cannot
 # read the terminal and Ctrl-C does not reach it. This call also authorizes and checks the vault.
 # stdin from /dev/null: op must never prompt in this terminal, where the operator was told to paste.
-op vault get "$VAULT" --format json </dev/null >/dev/null || { echo "op-new-secret: cannot open 1Password vault \"$VAULT\" (signed out, not authorized, or no such vault)" >&2; exit 4; }
+op vault get "$VAULT" --format json </dev/null >/dev/null || hold_exit 4 "cannot open 1Password vault \"$VAULT\" (signed out, not authorized, or no such vault)"
 
 if [ "$DUP" != 1 ]; then
-  items="$(op item list --vault "$VAULT" --format json </dev/null)" || { echo "op-new-secret: cannot list items in \"$VAULT\"" >&2; exit 4; }
+  items="$(op item list --vault "$VAULT" --format json </dev/null)" || hold_exit 4 "cannot list items in \"$VAULT\""
   existing="$(printf '%s' "$items" | T="$TITLE" jq -r 'first(.[] | select(.title == env.T) | .id) // empty')"
-  [ -z "$existing" ] || { echo "op-new-secret: \"$TITLE\" already exists in $VAULT as $existing; pass --allow-duplicate to add another" >&2; exit 5; }
+  [ -z "$existing" ] || hold_exit 5 "\"$TITLE\" already exists in $VAULT as $existing; pass --allow-duplicate to add another"
 fi
 
 echo "New $TYPE item \"$TITLE\" in vault $VAULT" >/dev/tty
@@ -164,8 +204,10 @@ case "$TYPE" in
     while [ -z "$USERNAME" ]; do USERNAME="$(ask 'username: ')"; done
     [ "$GOT_URL" = 1 ] || URL="$(ask 'url (blank for none): ')" ;;
   basic-auth)
-    while [ -z "$USERNAME" ]; do USERNAME="$(ask 'username (the client id): ')"; done
-    case "$USERNAME" in *:*) echo "op-new-secret: a basic-auth username cannot contain ':' (RFC 7617)" >&2; exit 1 ;; esac
+    while [ -z "$USERNAME" ] || [[ "$USERNAME" == *:* ]]; do
+      [ -z "$USERNAME" ] || echo "  a basic-auth username cannot contain ':'; try again" >/dev/tty
+      USERNAME="$(ask 'username (the client id): ')"
+    done
     [ "$GOT_HOSTNAME" = 1 ] || HOSTNAME_="$(ask 'hostname (blank for none): ')"
     S2="$(printf '%s:%s' "$USERNAME" "$S1" | base64 | tr -d '\n')" ;;
 esac
@@ -180,8 +222,7 @@ echo "  vault $VAULT · title \"$TITLE\" · category $CATEGORY" >/dev/tty
 echo "  notes: ${NOTES:-(none)}" >/dev/tty
 echo "  secret: ${#S1} characters" >/dev/tty
 [ -z "$S2" ] || echo "  basic-auth token (base64 user:password, no 'Basic ' prefix): ${#S2} characters" >/dev/tty
-ans="$(ask 'Create it? [y/N] ')" || exit $?
-case "$ans" in y|Y|yes|YES|Yes) ;; *) false ;; esac || { echo "aborted; nothing written" >&2; exit 1; }
+ask_yn 'Create it? [y/N] ' || { echo "aborted; nothing written" >&2; exit 1; }
 
 # Secrets reach jq and op on stdin; only metadata travels by environment. Never a command line.
 # Tags and URL go as documented flags: they are metadata, so a command line is fine for them.
@@ -205,7 +246,7 @@ TEMPLATE="$(
 unset S1 S2
 
 # op's JSON output carries the concealed values; only its id and references are kept.
-created="$(printf '%s' "$TEMPLATE" | op item create --vault "$VAULT" ${META_FLAGS[@]+"${META_FLAGS[@]}"} --format json -)" || { unset TEMPLATE; echo "op-new-secret: op item create failed; nothing written" >&2; exit 1; }
+created="$(printf '%s' "$TEMPLATE" | op item create --vault "$VAULT" ${META_FLAGS[@]+"${META_FLAGS[@]}"} --format json -)" || { unset TEMPLATE; echo "op-new-secret: op item create failed. It may still have been created: check the vault before retrying (a rerun stops at the duplicate check)." >&2; exit 1; }
 unset TEMPLATE
 summary="$(printf '%s' "$created" | jq -r '"created \(.id) in \(.vault.name)", (.fields[] | select(.type == "CONCEALED") | "reference: \(.reference)")')" || { unset created; echo "op-new-secret: created, but could not summarise op's output; check the vault for \"$TITLE\"" >&2; exit 0; }
 unset created

@@ -37,6 +37,12 @@ for a in "$@"; do
   if [[ "$a" =~ ^--[a-z][a-z-]*$ ]]; then cmd+=" $a"; else cmd+=" $(sq "$a")"; fi
 done
 
+# Validate in the session first, so an argument error shows here and never in the pane.
+"$TOOL" --check "$@" || exit 2
+# The last word is a bare --staged: a value pasted before Enter joins it and is refused,
+# instead of joining the last real argument and being stored as a tag or note.
+cmd+=" --staged"
+
 if [ "${HERDR_ENV:-}" != 1 ] || ! command -v herdr >/dev/null 2>&1; then
   echo "not inside Herdr; run this in a terminal of your own:"
   echo "$cmd"
