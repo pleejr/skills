@@ -13,9 +13,11 @@
 #                   base64 "username:password" Authorization header value -> API Credential item
 #
 # Metadata (vault, title, notes, username, hostname, url) may come as flags; secrets never do.
-# A secret is read from /dev/tty only, so it needs a real terminal: a Claude Code `!` command
-# or a Bash tool call has none, and the read returns empty. Values reach `op` on stdin as a JSON
-# template, never on any command line; nothing prints a value, only its length.
+# A secret is read from /dev/tty only, so it needs a real terminal; a Claude Code `!` command
+# or a Bash tool call has none, and the script exits 3. Terminal echo stays off for the whole
+# run except at visible prompts, so nothing typed or pasted out of turn is shown. Values reach
+# `op` on stdin as a JSON template, never on a command line; nothing prints a value, only its
+# length. One line per secret: multi-line values (PEM, JSON keys) are refused.
 #
 # Exit: 0 created · 1 aborted or failed · 2 usage · 3 no terminal or Ctrl-D · 4 op missing or signed out ·
 #       5 an item with this title already exists in the vault (use --allow-duplicate)
@@ -37,7 +39,7 @@ while [ $# -gt 0 ]; do
     --once) ONCE=1; shift ;;
     --allow-duplicate) DUP=1; shift ;;
     -h|--help) usage ;;
-    *) echo "op-new-secret: unknown argument: $1" >&2; usage ;;
+    *) echo "op-new-secret: unknown argument (not shown, in case it is a value pasted onto the command line)" >&2; usage ;;
   esac
 done
 
@@ -53,14 +55,32 @@ trap '[ -z "$STTY_SAVED" ] || stty "$STTY_SAVED" </dev/tty 2>/dev/null' EXIT
 trap 'exit 130' INT TERM
 noinput() { echo "op-new-secret: no input from the terminal" >&2; exit 3; }
 
-# Visible prompt for metadata the flags did not supply.
-ask() { local __v; IFS= read -r -p "$1: " __v </dev/tty || noinput; printf '%s' "$__v"; }
+# Echo stays off from here to exit: read -s turns it back on as it returns, so per-read hiding
+# left gaps where the rest of a paste, or text typed while 1Password authorizes, was shown.
+stty -echo </dev/tty
+
+# Discard anything typed ahead, quietly, so it can never answer the next prompt.
+flush_input() {
+  local __x __t=0.2; [ "${BASH_VERSINFO[0]}" -ge 4 ] || __t=1
+  while IFS= read -r -s -n 1 -t "$__t" __x </dev/tty; do :; done
+}
+
+# Visible prompt (metadata, y/N): echo on for its own line only.
+ask() {
+  local __v
+  flush_input
+  stty echo </dev/tty
+  IFS= read -r -p "$1" __v </dev/tty || { stty -echo </dev/tty; noinput; }
+  stty -echo </dev/tty
+  printf '%s' "$__v"
+}
 
 # One hidden line. -n lifts macOS's 1023-byte line limit (Backspace stops editing, fine for
 # a paste); anything still buffered after it means a multi-line paste, whose tail would
 # otherwise answer the next prompt, so the value is refused and asked again.
 read_hidden() {
   local __v __x __extra=0
+  flush_input
   IFS= read -r -s -n 65536 -p "$1" __v </dev/tty || noinput
   # A paste arrives at once, so a short drain suffices; bash 3.2 takes whole seconds only.
   local __t=0.2; [ "${BASH_VERSINFO[0]}" -ge 4 ] || __t=1
@@ -70,7 +90,7 @@ read_hidden() {
   # Raw mode reads Ctrl-D as a character, not end of input: treat it as a cancel.
   case "$__v" in *$'\004'*) echo >/dev/tty; echo "op-new-secret: cancelled" >&2; exit 3 ;; esac
   echo >/dev/tty
-  [ "$__extra" = 0 ] || { echo "  that paste held more than one line; paste a single line" >/dev/tty; return 1; }
+  [ "$__extra" = 0 ] || { echo "  that entry held more than one line, or over 65,536 characters; this tool takes one line" >/dev/tty; return 1; }
   # Raw mode stores Backspace, arrows, and bracketed-paste markers as bytes; refuse them.
   [[ ! "$__v" =~ [[:cntrl:]] ]] || { echo "  that entry held a control character (Backspace or an arrow key?); paste it again" >/dev/tty; return 1; }
   printf '%s' "$__v"
@@ -88,8 +108,7 @@ ask_secret() {
     fi
     if ! printf '%s' "$a" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then echo "  not valid UTF-8; try again" >/dev/tty; continue; fi
     if [[ "$a" =~ ^[[:space:]] || "$a" =~ [[:space:]]$ ]]; then
-      IFS= read -r -p "  value starts or ends with whitespace; keep it as entered? [y/N] " k </dev/tty || noinput
-      [ "$k" = y ] || continue
+      [ "$(ask '  value starts or ends with whitespace; keep it as entered? [y/N] ')" = y ] || continue
     fi
     printf '%s' "$a"; return 0
   done
@@ -100,7 +119,8 @@ ask_secret() {
 op vault get "$VAULT" --format json >/dev/null || { echo "op-new-secret: cannot open 1Password vault \"$VAULT\" (signed out, not authorized, or no such vault)" >&2; exit 4; }
 
 if [ "$DUP" != 1 ]; then
-  existing="$(op item list --vault "$VAULT" --format json | T="$TITLE" jq -r '.[] | select(.title == env.T) | .id' | head -1)"
+  items="$(op item list --vault "$VAULT" --format json)" || { echo "op-new-secret: cannot list items in \"$VAULT\"" >&2; exit 4; }
+  existing="$(printf '%s' "$items" | T="$TITLE" jq -r 'first(.[] | select(.title == env.T) | .id) // empty')"
   [ -z "$existing" ] || { echo "op-new-secret: \"$TITLE\" already exists in $VAULT as $existing; pass --allow-duplicate to add another" >&2; exit 5; }
 fi
 
@@ -112,23 +132,23 @@ case "$TYPE" in
     S1="$(ask_secret password)" ;;
   api-credential)
     CATEGORY=API_CREDENTIAL
-    [ -n "$USERNAME" ] || USERNAME="$(ask 'username (blank for none)')"
-    [ -n "$HOSTNAME_" ] || HOSTNAME_="$(ask 'hostname (blank for none)')"
+    [ -n "$USERNAME" ] || USERNAME="$(ask 'username (blank for none): ')"
+    [ -n "$HOSTNAME_" ] || HOSTNAME_="$(ask 'hostname (blank for none): ')"
     S1="$(ask_secret credential)" ;;
   login)
     CATEGORY=LOGIN
-    while [ -z "$USERNAME" ]; do USERNAME="$(ask username)"; done
-    [ -n "$URL" ] || URL="$(ask 'url (blank for none)')"
+    while [ -z "$USERNAME" ]; do USERNAME="$(ask 'username: ')"; done
+    [ -n "$URL" ] || URL="$(ask 'url (blank for none): ')"
     S1="$(ask_secret password)" ;;
   basic-auth)
     CATEGORY=API_CREDENTIAL
-    while [ -z "$USERNAME" ]; do USERNAME="$(ask 'username (the client id)')"; done
+    while [ -z "$USERNAME" ]; do USERNAME="$(ask 'username (the client id): ')"; done
     case "$USERNAME" in *:*) echo "op-new-secret: a basic-auth username cannot contain ':' (RFC 7617)" >&2; exit 1 ;; esac
-    [ -n "$HOSTNAME_" ] || HOSTNAME_="$(ask 'hostname (blank for none)')"
+    [ -n "$HOSTNAME_" ] || HOSTNAME_="$(ask 'hostname (blank for none): ')"
     S1="$(ask_secret 'password, Enter alone if none' 1)"
     S2="$(printf '%s:%s' "$USERNAME" "$S1" | base64 | tr -d '\n')" ;;
 esac
-[ -n "$NOTES" ] || NOTES="$(ask 'notes (blank for none)')"
+[ -n "$NOTES" ] || NOTES="$(ask 'notes (blank for none): ')"
 
 echo >/dev/tty
 echo "About to create:" >/dev/tty
@@ -139,30 +159,31 @@ echo "  vault $VAULT · title \"$TITLE\" · category $CATEGORY" >/dev/tty
 echo "  notes: ${NOTES:-(none)}" >/dev/tty
 echo "  secret: ${#S1} characters" >/dev/tty
 [ -z "$S2" ] || echo "  basic-auth token (base64 user:password, no 'Basic ' prefix): ${#S2} characters" >/dev/tty
-IFS= read -r -p "Create it? [y/N] " ok </dev/tty || noinput
-[ "$ok" = y ] || { echo "aborted; nothing written" >&2; exit 1; }
+[ "$(ask 'Create it? [y/N] ')" = y ] || { echo "aborted; nothing written" >&2; exit 1; }
 
 # Secrets reach jq and op on stdin; only metadata travels by environment. Never a command line.
-TAGS_JSON="$(printf '%s\n' "${TAGS[@]+"${TAGS[@]}"}" | jq -R . | jq -sc 'map(select(length > 0))')"
+# Tags and URL go as documented flags: they are metadata, so a command line is fine for them.
+META_FLAGS=()
+if [ "${#TAGS[@]}" -gt 0 ]; then META_FLAGS+=(--tags "$(IFS=,; printf '%s' "${TAGS[*]}")"); fi
+[ -z "$URL" ] || META_FLAGS+=(--url "$URL")
 TEMPLATE="$(
   printf '%s\n%s\n' "$S1" "$S2" |
-  T="$TITLE" C="$CATEGORY" TY="$TYPE" N="$NOTES" U="$USERNAME" H="$HOSTNAME_" L="$URL" TG="$TAGS_JSON" jq -Rn '
+  T="$TITLE" C="$CATEGORY" TY="$TYPE" N="$NOTES" U="$USERNAME" H="$HOSTNAME_" jq -Rn '
     def f($id; $type; $purpose; $lbl; $v): {id: $id, type: $type, label: $lbl, value: $v} + (if $purpose then {purpose: $purpose} else {} end);
     [inputs] as [$s1, $s2] |
-    {title: env.T, category: env.C, tags: (env.TG | fromjson),
+    {title: env.T, category: env.C,
      fields: (
        [f("notesPlain"; "STRING"; "NOTES"; "notesPlain"; env.N)]
        + (if env.TY == "password" then [f("password"; "CONCEALED"; "PASSWORD"; "password"; $s1)]
           elif env.TY == "login" then [f("username"; "STRING"; "USERNAME"; "username"; env.U), f("password"; "CONCEALED"; "PASSWORD"; "password"; $s1)]
           else [f("username"; "STRING"; null; "username"; env.U), f("credential"; "CONCEALED"; null; "credential"; $s1), f("hostname"; "STRING"; null; "hostname"; env.H)]
                + (if env.TY == "basic-auth" then [f("basic_auth_token"; "CONCEALED"; null; "basic_auth_token"; $s2)] else [] end)
-          end))}
-    + (if env.L != "" then {urls: [{href: env.L, primary: true}]} else {} end)'
+          end))}'
 )"
 unset S1 S2
 
 # op's JSON output carries the concealed values; only its id and references are kept.
-created="$(printf '%s' "$TEMPLATE" | op item create --vault "$VAULT" --format json -)" || { unset TEMPLATE; echo "op-new-secret: op item create failed; nothing written" >&2; exit 1; }
+created="$(printf '%s' "$TEMPLATE" | op item create --vault "$VAULT" ${META_FLAGS[@]+"${META_FLAGS[@]}"} --format json -)" || { unset TEMPLATE; echo "op-new-secret: op item create failed; nothing written" >&2; exit 1; }
 unset TEMPLATE
 summary="$(printf '%s' "$created" | jq -r '"created \(.id) in \(.vault.name)", (.fields[] | select(.type == "CONCEALED") | "reference: \(.reference)")')"
 unset created
