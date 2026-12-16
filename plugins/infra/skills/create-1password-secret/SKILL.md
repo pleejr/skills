@@ -1,0 +1,48 @@
+---
+name: create-1password-secret
+description: This skill should be used when a new secret value — a password, API key or token, a login, a client ID and secret, a basic-auth credential — has to be recorded in 1Password, and when the operator has a secret in hand that a session must not see. Splits a terminal pane to the right of the current Herdr pane and types an `op-new-secret` command there without running it; the operator presses Enter, and the script prompts for exactly the fields that item type needs, hiding and double-checking each secret, then creates the item and prints its id and `op://` reference, never the value. Triggers: "save this secret to 1Password", "record the new credential in 1Password", "store this API key in 1Password", "put the client ID in 1Password", "I have the secret ready", "add a 1Password item for this token", "keep a copy of this password in the vault". Distinct from `handle-a-found-credential` (a leaked credential to bound and revoke) — this records a value someone was given on purpose. NOT for reading a secret (`op-secret.sh`), rotating a value inside an existing item, or writing a secret into AWS Secrets Manager or a service config, though its `op://` reference can feed that step.
+version: 1.0.0
+summary: Stage a prompting 1Password command in a new Herdr pane, typed but not run, so the operator enters a secret's values hidden and double-checked and the session only ever sees the new item's id and op:// reference.
+---
+
+# create-1password-secret
+
+A secret the operator holds must reach 1Password without passing through the session. Two routes look like they work and do not:
+
+- **A Claude Code `!` command or a Bash tool call** has no terminal, so a hidden `read` returns empty at once; the 2026-12-16 attempt created nothing on the first try and sent an empty value on the second.
+- **Pasting the value into the chat** puts it in the transcript, the one place it must never be.
+
+So the value is typed into a real terminal pane, which the session opens and pre-fills but never runs.
+
+## Procedure
+
+1. **Settle the metadata from context, not by asking.** Read the vault, title, type, and notes from the work in hand: the ticket, the thread, the system the value is for. Ask the operator only for what context leaves open; the vault is the usual gap.
+   - **type** — `password` for one opaque value, including a value that is already a complete header or token; `api-credential` for a key or token with a username or hostname; `login` for a username and password with a URL; `basic-auth` when the operator holds a username and password and the service wants the base64 `username:password` header (the script stores both).
+   - **title** — what the value is and where it is used, such as `FanDuel prod FANDUEL_CLIENT_ID_V2 (SER-1214)`.
+   - **notes** — the consumer (secret name, service), who supplied it, and the date. Never the value.
+2. **Stage it:**
+
+   ```bash
+   op-new-secret-stage --vault <vault> --title "<title>" --type <type> --notes "<notes>" [--username <user>] [--hostname <host>] [--url <url>] [--tag <tag>]
+   ```
+
+   It splits right, waits for the new shell's prompt, types the command, and focuses the pane. The stager refuses any `--password`, `--secret`, `--credential`, or `--value` argument, because a secret on a command line lands in shell history and `ps`. Outside Herdr it prints the command for the operator to run in their own terminal.
+3. **Hand over in one line:** the pane is staged; press Enter there and answer the prompts. Then end the turn. The session has nothing to do until the operator reports back.
+4. **Read back without the value.** When the operator reports the item id, confirm it exists by metadata only:
+
+   ```bash
+   op item get <id> --vault <vault> --format json | jq '{id, title, category, vault: .vault.name, fields: [.fields[] | {label, type, set: ((.value // "") != "")}]}'
+   ```
+
+   Never `op read`, `--reveal`, or `op item get` without that filter: each prints the value.
+5. **Close the pane** once the operator is done with it: `herdr pane close <pane id>`, using the id the stager printed. Close only the pane this skill opened.
+
+## What the script does at the prompt
+
+`op-new-secret` (`scripts/op-new-secret.sh`) refuses to start without a terminal (exit 3), signs in to 1Password if needed, and stops if the vault already holds an item with that title (exit 5, `--allow-duplicate` to override). It prompts for the type's missing metadata visibly and for each secret hidden, twice unless `--once` is passed, and warns on leading or trailing whitespace, the usual sign of a bad paste. Before writing it shows the item, with each secret given only as a character count, and waits for `y`. Values travel to `jq` by environment and to `op item create` on stdin as a JSON template, so no value is ever on a command line. On success it prints the item id and its `op://` references.
+
+## Boundaries
+
+- The session never sees the value, so it cannot vouch for it. A wrong value shows up later, when the service that uses it fails, not here.
+- One item per run. A second secret means a second staged pane.
+- Changing a value in an existing item is out of scope: `--allow-duplicate` adds a second item and never edits the first.

@@ -29,6 +29,7 @@ Skills live under `plugins/<plugin>/skills/<name>/SKILL.md`, one plugin per fami
 
 | Skill | What it does |
 |-------|--------------|
+| [`create-1password-secret`](plugins/infra/skills/create-1password-secret/SKILL.md) | Stage a prompting 1Password command in a new Herdr pane, typed but not run, so the operator enters a secret's values hidden and double-checked and the session only ever sees the new item's id and op:// reference. |
 | [`diagnose-denial`](plugins/infra/skills/diagnose-denial/SKILL.md) | Walk an access path gate by gate when something is refused — identity, group/tag, network ACL, service ACL, host config, resource policy, in-service credential — and report which layer refused and which went unchecked. |
 | [`handle-a-found-credential`](plugins/infra/skills/handle-a-found-credential/SKILL.md) | Bound the exposure when a live credential turns up where it should not be — enumerate at the identity, read the scopes as the blast radius, capture evidence before revoking, separate credential from standing, and redact by region so the report is not the second leak. |
 | [`map-blast-radius`](plugins/infra/skills/map-blast-radius/SKILL.md) | Enumerate the live consumers of a shared thing before changing it — sweep the resource type rather than the module source, count root-module instantiations per environment, ask what the feature's absence renders as, and check whether the pin floats. |
