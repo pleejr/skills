@@ -23,6 +23,8 @@ TOOL="$HERE/op-new-secret.sh"
 [ $# -gt 0 ] || { echo "usage: op-new-secret-stage --vault <vault> --title <title> --type <type> [...]" >&2; exit 2; }
 for a in "$@"; do
   case "$a" in --password*|--secret*|--credential*|--value*) echo "op-new-secret-stage: refusing $a; secrets are typed at the prompt" >&2; exit 2 ;; esac
+  # send-text types into the pane: a Tab would complete and a control character could cancel the line.
+  [[ ! "$a" =~ [[:cntrl:]] ]] || { echo "op-new-secret-stage: refusing an argument with a control character" >&2; exit 2; }
 done
 
 # Single-quote every word: the pane may run zsh, where printf %q output can still glob
@@ -41,7 +43,7 @@ if [ "${HERDR_ENV:-}" != 1 ] || ! command -v herdr >/dev/null 2>&1; then
   exit 0
 fi
 
-origin="$(herdr pane current 2>/dev/null | jq -r '.result.pane.pane_id // empty')"
+origin="$(herdr pane current 2>/dev/null | jq -r '.result.pane.pane_id // empty' || true)"
 out="$(herdr pane split --current --direction right --cwd "$PWD")" || { echo "op-new-secret-stage: herdr pane split failed" >&2; exit 1; }
 pane="$(jq -r '.result.pane.pane_id // empty' <<<"$out")"
 [ -n "$pane" ] || { echo "op-new-secret-stage: no pane id in: $out" >&2; exit 1; }
@@ -50,7 +52,8 @@ pane="$(jq -r '.result.pane.pane_id // empty' <<<"$out")"
 herdr pane wait-output "$pane" --regex '(?m)[❯$%#>] ?\s*$' --source visible --timeout 8000 >/dev/null 2>&1 || true
 
 # send-text types without Enter: the command sits at the prompt until the operator runs it.
-herdr pane send-text "$pane" "$cmd" >/dev/null
+echo "opened pane $pane"
+herdr pane send-text "$pane" "$cmd" >/dev/null || { herdr pane close "$pane" >/dev/null 2>&1; echo "op-new-secret-stage: send-text failed; closed pane $pane" >&2; exit 1; }
 # Focus moves by direction from a source pane: the new pane is right of the one we split.
 [ -z "$origin" ] || herdr pane focus --pane "$origin" --direction right >/dev/null 2>&1 || true
 focused="$(herdr pane get "$pane" 2>/dev/null | jq -r '.result.pane.focused // false')"

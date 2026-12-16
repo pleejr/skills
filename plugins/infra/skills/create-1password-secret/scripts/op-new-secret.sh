@@ -47,21 +47,42 @@ command -v op >/dev/null || { echo "op-new-secret: 1Password CLI (op) not instal
 command -v jq >/dev/null || { echo "op-new-secret: jq not installed" >&2; exit 1; }
 if ! { exec 3</dev/tty && [ -t 3 ]; } 2>/dev/null; then echo "op-new-secret: no terminal; run this in a terminal pane, not through a Claude Code \`!\` command" >&2; exit 3; fi
 exec 3<&-
+# bash 3.2 leaves echo off when Ctrl-C lands in a hidden read; put the terminal back on any exit.
+STTY_SAVED="$(stty -g </dev/tty 2>/dev/null || true)"
+trap '[ -z "$STTY_SAVED" ] || stty "$STTY_SAVED" </dev/tty 2>/dev/null' EXIT
+trap 'exit 130' INT TERM
 noinput() { echo "op-new-secret: no input from the terminal" >&2; exit 3; }
 
 # Visible prompt for metadata the flags did not supply.
 ask() { local __v; IFS= read -r -p "$1: " __v </dev/tty || noinput; printf '%s' "$__v"; }
 
-# Hidden prompt, entered twice unless --once; warns on surrounding whitespace.
+# One hidden line. -n lifts macOS's 1023-byte line limit (Backspace stops editing, fine for
+# a paste); anything still buffered after it means a multi-line paste, whose tail would
+# otherwise answer the next prompt, so the value is refused and asked again.
+read_hidden() {
+  local __v __x __extra=0
+  IFS= read -r -s -n 65536 -p "$1" __v </dev/tty || noinput
+  # A paste arrives at once, so a short drain suffices; bash 3.2 takes whole seconds only.
+  local __t=0.2; [ "${BASH_VERSINFO[0]}" -ge 4 ] || __t=1
+  while IFS= read -r -s -t "$__t" __x </dev/tty; do __extra=1; done
+  # Raw mode reads Ctrl-D as a character, not end of input: treat it as a cancel.
+  case "$__v" in *$'\004'*) echo >/dev/tty; echo "op-new-secret: cancelled" >&2; exit 3 ;; esac
+  echo >/dev/tty
+  [ "$__extra" = 0 ] || { echo "  that paste held more than one line; paste a single line" >/dev/tty; return 1; }
+  printf '%s' "$__v"
+}
+
+# Hidden prompt, entered twice unless --once; refuses invalid UTF-8, warns on surrounding whitespace.
 ask_secret() {
-  local label="$1" allow_empty="${2:-0}" a b
+  local label="$1" allow_empty="${2:-0}" a b rc
   while :; do
-    IFS= read -r -s -p "$label (hidden): " a </dev/tty || noinput; echo >/dev/tty
+    a="$(read_hidden "$label (hidden, paste then Enter): ")" || { rc=$?; [ "$rc" = 1 ] && continue; exit "$rc"; }
     if [ -z "$a" ] && [ "$allow_empty" != 1 ]; then echo "  empty; try again" >/dev/tty; continue; fi
     if [ "$ONCE" != 1 ]; then
-      IFS= read -r -s -p "$label again: " b </dev/tty || noinput; echo >/dev/tty
+      b="$(read_hidden "$label again: ")" || { rc=$?; [ "$rc" = 1 ] && continue; exit "$rc"; }
       [ "$a" = "$b" ] || { echo "  the two entries differ; try again" >/dev/tty; continue; }
     fi
+    if ! printf '%s' "$a" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then echo "  not valid UTF-8; try again" >/dev/tty; continue; fi
     if [[ "$a" =~ ^[[:space:]] || "$a" =~ [[:space:]]$ ]]; then
       IFS= read -r -p "  value starts or ends with whitespace; keep it as entered? [y/N] " k </dev/tty || noinput
       [ "$k" = y ] || continue
@@ -92,12 +113,12 @@ case "$TYPE" in
     S1="$(ask_secret credential)" ;;
   login)
     CATEGORY=LOGIN
-    [ -n "$USERNAME" ] || USERNAME="$(ask username)"
+    while [ -z "$USERNAME" ]; do USERNAME="$(ask username)"; done
     [ -n "$URL" ] || URL="$(ask 'url (blank for none)')"
     S1="$(ask_secret password)" ;;
   basic-auth)
     CATEGORY=API_CREDENTIAL
-    [ -n "$USERNAME" ] || USERNAME="$(ask 'username (the client id)')"
+    while [ -z "$USERNAME" ]; do USERNAME="$(ask 'username (the client id)')"; done
     case "$USERNAME" in *:*) echo "op-new-secret: a basic-auth username cannot contain ':' (RFC 7617)" >&2; exit 1 ;; esac
     [ -n "$HOSTNAME_" ] || HOSTNAME_="$(ask 'hostname (blank for none)')"
     S1="$(ask_secret 'password (Enter for empty)' 1)"
@@ -111,6 +132,7 @@ echo "  vault $VAULT · title \"$TITLE\" · category $CATEGORY" >/dev/tty
 [ -z "$USERNAME" ] || echo "  username: $USERNAME" >/dev/tty
 [ -z "$HOSTNAME_" ] || echo "  hostname: $HOSTNAME_" >/dev/tty
 [ -z "$URL" ] || echo "  url: $URL" >/dev/tty
+echo "  notes: ${NOTES:-(none)}" >/dev/tty
 echo "  secret: ${#S1} characters" >/dev/tty
 [ -z "$S2" ] || echo "  basic-auth token (base64 user:password, no 'Basic ' prefix): ${#S2} characters" >/dev/tty
 IFS= read -r -p "Create it? [y/N] " ok </dev/tty || noinput
