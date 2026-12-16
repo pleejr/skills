@@ -13,7 +13,8 @@
 #                   "username:password" token, without the "Basic " prefix -> API Credential item
 #
 # The secret is asked first, then any metadata no flag supplied. A flag given an empty value
-# ("--hostname ''") counts as supplied, so its prompt is skipped.
+# ("--hostname ''") counts as supplied, so its prompt is skipped, except a login or basic-auth
+# username, which cannot be empty.
 #
 # Metadata (vault, title, notes, username, hostname, url) may come as flags; secrets never do.
 # A secret is read from /dev/tty only, so it needs a real terminal; a Claude Code `!` command
@@ -50,13 +51,16 @@ done
 
 case "$TYPE" in password|api-credential|login|basic-auth) ;; *) echo "op-new-secret: --type must be password, api-credential, login, or basic-auth" >&2; usage ;; esac
 [ -n "$VAULT" ] && [ -n "$TITLE" ] || { echo "op-new-secret: --vault and --title are required" >&2; usage; }
+if [ "$TYPE" = basic-auth ] && [ "$GOT_USERNAME" = 1 ]; then case "$USERNAME" in *:*) echo "op-new-secret: a basic-auth username cannot contain ':' (RFC 7617)" >&2; exit 2 ;; esac; fi
 command -v op >/dev/null || { echo "op-new-secret: 1Password CLI (op) not installed" >&2; exit 4; }
 command -v jq >/dev/null || { echo "op-new-secret: jq not installed" >&2; exit 1; }
 if ! { exec 3</dev/tty && [ -t 3 ]; } 2>/dev/null; then echo "op-new-secret: no terminal; run this in a terminal pane, not through a Claude Code \`!\` command" >&2; exit 3; fi
 exec 3<&-
 # bash 3.2 leaves echo off when Ctrl-C lands in a hidden read; put the terminal back on any exit.
 STTY_SAVED="$(stty -g </dev/tty 2>/dev/null || true)"
-trap '[ -z "$STTY_SAVED" ] || stty "$STTY_SAVED" </dev/tty 2>/dev/null' EXIT
+# On exit, first discard anything still typed ahead: an early exit (vault refused, duplicate
+# title) would otherwise hand a pasted value to the shell as its next command and history line.
+trap '{ stty -echo -icanon min 0 time 0; cat >/dev/null; } </dev/tty 2>/dev/null; [ -z "$STTY_SAVED" ] || stty "$STTY_SAVED" </dev/tty 2>/dev/null' EXIT
 trap 'exit 130' INT TERM
 trap 'exit 131' QUIT
 trap 'exit 129' HUP
@@ -120,7 +124,8 @@ ask_secret() {
     fi
     if ! printf '%s' "$a" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then echo "  not valid UTF-8; try again" >/dev/tty; continue; fi
     if [[ "$a" =~ ^[[:space:]] || "$a" =~ [[:space:]]$ ]]; then
-      case "$(ask '  value starts or ends with whitespace; keep it as entered? [y/N] ')" in y|Y|yes|YES|Yes) ;; *) continue ;; esac
+      ans="$(ask '  value starts or ends with whitespace; keep it as entered? [y/N] ')" || exit $?
+      case "$ans" in y|Y|yes|YES|Yes) ;; *) continue ;; esac
     fi
     printf '%s' "$a"; return 0
   done
@@ -128,10 +133,11 @@ ask_secret() {
 
 # No `timeout` around op: it moves op into a background process group, where op cannot
 # read the terminal and Ctrl-C does not reach it. This call also authorizes and checks the vault.
-op vault get "$VAULT" --format json >/dev/null || { echo "op-new-secret: cannot open 1Password vault \"$VAULT\" (signed out, not authorized, or no such vault)" >&2; exit 4; }
+# stdin from /dev/null: op must never prompt in this terminal, where the operator was told to paste.
+op vault get "$VAULT" --format json </dev/null >/dev/null || { echo "op-new-secret: cannot open 1Password vault \"$VAULT\" (signed out, not authorized, or no such vault)" >&2; exit 4; }
 
 if [ "$DUP" != 1 ]; then
-  items="$(op item list --vault "$VAULT" --format json)" || { echo "op-new-secret: cannot list items in \"$VAULT\"" >&2; exit 4; }
+  items="$(op item list --vault "$VAULT" --format json </dev/null)" || { echo "op-new-secret: cannot list items in \"$VAULT\"" >&2; exit 4; }
   existing="$(printf '%s' "$items" | T="$TITLE" jq -r 'first(.[] | select(.title == env.T) | .id) // empty')"
   [ -z "$existing" ] || { echo "op-new-secret: \"$TITLE\" already exists in $VAULT as $existing; pass --allow-duplicate to add another" >&2; exit 5; }
 fi
@@ -170,7 +176,8 @@ echo "  vault $VAULT · title \"$TITLE\" · category $CATEGORY" >/dev/tty
 echo "  notes: ${NOTES:-(none)}" >/dev/tty
 echo "  secret: ${#S1} characters" >/dev/tty
 [ -z "$S2" ] || echo "  basic-auth token (base64 user:password, no 'Basic ' prefix): ${#S2} characters" >/dev/tty
-case "$(ask 'Create it? [y/N] ')" in y|Y|yes|YES|Yes) ;; *) false ;; esac || { echo "aborted; nothing written" >&2; exit 1; }
+ans="$(ask 'Create it? [y/N] ')" || exit $?
+case "$ans" in y|Y|yes|YES|Yes) ;; *) false ;; esac || { echo "aborted; nothing written" >&2; exit 1; }
 
 # Secrets reach jq and op on stdin; only metadata travels by environment. Never a command line.
 # Tags and URL go as documented flags: they are metadata, so a command line is fine for them.
@@ -196,7 +203,7 @@ unset S1 S2
 # op's JSON output carries the concealed values; only its id and references are kept.
 created="$(printf '%s' "$TEMPLATE" | op item create --vault "$VAULT" ${META_FLAGS[@]+"${META_FLAGS[@]}"} --format json -)" || { unset TEMPLATE; echo "op-new-secret: op item create failed; nothing written" >&2; exit 1; }
 unset TEMPLATE
-summary="$(printf '%s' "$created" | jq -r '"created \(.id) in \(.vault.name)", (.fields[] | select(.type == "CONCEALED") | "reference: \(.reference)")')"
+summary="$(printf '%s' "$created" | jq -r '"created \(.id) in \(.vault.name)", (.fields[] | select(.type == "CONCEALED") | "reference: \(.reference)")')" || { unset created; echo "op-new-secret: created, but could not summarise op's output; check the vault for \"$TITLE\"" >&2; exit 0; }
 unset created
 printf '%s\n' "$summary"
 echo "If you pasted the value, clear it from your clipboard." >/dev/tty
