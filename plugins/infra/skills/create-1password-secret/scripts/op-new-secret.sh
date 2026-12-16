@@ -9,8 +9,11 @@
 #   password        password (hidden)                              -> Password item
 #   api-credential  credential (hidden); username, hostname if not given -> API Credential item
 #   login           username, password (hidden); url if not given  -> Login item
-#   basic-auth      username, password (hidden, may be empty); also stores the
-#                   base64 "username:password" Authorization header value -> API Credential item
+#   basic-auth      password (hidden, may be empty), username; also stores the base64
+#                   "username:password" token, without the "Basic " prefix -> API Credential item
+#
+# The secret is asked first, then any metadata no flag supplied. A flag given an empty value
+# ("--hostname ''") counts as supplied, so its prompt is skipped.
 #
 # Metadata (vault, title, notes, username, hostname, url) may come as flags; secrets never do.
 # A secret is read from /dev/tty only, so it needs a real terminal; a Claude Code `!` command
@@ -26,16 +29,18 @@ set -euo pipefail
 usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 VAULT="" TITLE="" TYPE="" NOTES="" USERNAME="" HOSTNAME_="" URL="" ONCE=0 DUP=0 TAGS=()
+GOT_NOTES=0 GOT_USERNAME=0 GOT_HOSTNAME=0 GOT_URL=0
+needval() { [ $# -ge 2 ] || { echo "op-new-secret: $1 needs a value" >&2; usage; }; }
 while [ $# -gt 0 ]; do
   case "$1" in
-    --vault) VAULT="${2:?}"; shift 2 ;;
-    --title) TITLE="${2:?}"; shift 2 ;;
-    --type) TYPE="${2:?}"; shift 2 ;;
-    --notes) NOTES="${2:?}"; shift 2 ;;
-    --username) USERNAME="${2:?}"; shift 2 ;;
-    --hostname) HOSTNAME_="${2:?}"; shift 2 ;;
-    --url) URL="${2:?}"; shift 2 ;;
-    --tag) TAGS+=("${2:?}"); shift 2 ;;
+    --vault) needval "$@"; VAULT="$2"; shift 2 ;;
+    --title) needval "$@"; TITLE="$2"; shift 2 ;;
+    --type) needval "$@"; TYPE="$2"; shift 2 ;;
+    --notes) needval "$@"; NOTES="$2"; GOT_NOTES=1; shift 2 ;;
+    --username) needval "$@"; USERNAME="$2"; GOT_USERNAME=1; shift 2 ;;
+    --hostname) needval "$@"; HOSTNAME_="$2"; GOT_HOSTNAME=1; shift 2 ;;
+    --url) needval "$@"; URL="$2"; GOT_URL=1; shift 2 ;;
+    --tag) needval "$@"; [ -z "$2" ] || TAGS+=("$2"); shift 2 ;;
     --once) ONCE=1; shift ;;
     --allow-duplicate) DUP=1; shift ;;
     -h|--help) usage ;;
@@ -53,6 +58,8 @@ exec 3<&-
 STTY_SAVED="$(stty -g </dev/tty 2>/dev/null || true)"
 trap '[ -z "$STTY_SAVED" ] || stty "$STTY_SAVED" </dev/tty 2>/dev/null' EXIT
 trap 'exit 130' INT TERM
+trap 'exit 131' QUIT
+trap 'exit 129' HUP
 noinput() { echo "op-new-secret: no input from the terminal" >&2; exit 3; }
 
 # Echo stays off from here to exit: read -s turns it back on as it returns, so per-read hiding
@@ -82,8 +89,9 @@ read_hidden() {
   local __v __x __extra=0
   flush_input
   IFS= read -r -s -n 65536 -p "$1" __v </dev/tty || noinput
-  # A paste arrives at once, so a short drain suffices; bash 3.2 takes whole seconds only.
-  local __t=0.2; [ "${BASH_VERSINFO[0]}" -ge 4 ] || __t=1
+  # Wait for a full second of quiet: it catches a paste delivered in pieces and absorbs the
+  # Enter pressed after a paste that already ended in a newline (bare newlines are ignored).
+  local __t=1
   # Drain one raw character at a time: a last pasted line with no newline still counts,
   # and a bare Enter pressed after a paste that ended in a newline does not.
   while IFS= read -r -s -n 1 -t "$__t" __x </dev/tty; do [ -z "$__x" ] || __extra=1; done
@@ -104,11 +112,15 @@ ask_secret() {
     if [ -z "$a" ] && [ "$allow_empty" != 1 ]; then echo "  empty; try again" >/dev/tty; continue; fi
     if [ "$ONCE" != 1 ]; then
       b="$(read_hidden "$label again: ")" || { rc=$?; [ "$rc" = 1 ] && continue; exit "$rc"; }
+      # A late stray Enter answers "again" with nothing; ask once more rather than call it a mismatch.
+      if [ -n "$a" ] && [ -z "$b" ]; then
+        b="$(read_hidden "$label again (paste the value): ")" || { rc=$?; [ "$rc" = 1 ] && continue; exit "$rc"; }
+      fi
       [ "$a" = "$b" ] || { echo "  the two entries differ; try again" >/dev/tty; continue; }
     fi
     if ! printf '%s' "$a" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then echo "  not valid UTF-8; try again" >/dev/tty; continue; fi
     if [[ "$a" =~ ^[[:space:]] || "$a" =~ [[:space:]]$ ]]; then
-      [ "$(ask '  value starts or ends with whitespace; keep it as entered? [y/N] ')" = y ] || continue
+      case "$(ask '  value starts or ends with whitespace; keep it as entered? [y/N] ')" in y|Y|yes|YES|Yes) ;; *) continue ;; esac
     fi
     printf '%s' "$a"; return 0
   done
@@ -125,30 +137,29 @@ if [ "$DUP" != 1 ]; then
 fi
 
 echo "New $TYPE item \"$TITLE\" in vault $VAULT" >/dev/tty
+# Secret first: the operator was told to paste at the first prompt, so it must be the hidden one.
 S1="" S2=""
 case "$TYPE" in
-  password)
-    CATEGORY=PASSWORD
-    S1="$(ask_secret password)" ;;
+  password) CATEGORY=PASSWORD; S1="$(ask_secret password)" ;;
+  api-credential) CATEGORY=API_CREDENTIAL; S1="$(ask_secret credential)" ;;
+  login) CATEGORY=LOGIN; S1="$(ask_secret password)" ;;
+  basic-auth) CATEGORY=API_CREDENTIAL; S1="$(ask_secret 'password, Enter alone if none' 1)" ;;
+esac
+
+case "$TYPE" in
   api-credential)
-    CATEGORY=API_CREDENTIAL
-    [ -n "$USERNAME" ] || USERNAME="$(ask 'username (blank for none): ')"
-    [ -n "$HOSTNAME_" ] || HOSTNAME_="$(ask 'hostname (blank for none): ')"
-    S1="$(ask_secret credential)" ;;
+    [ "$GOT_USERNAME" = 1 ] || USERNAME="$(ask 'username (blank for none): ')"
+    [ "$GOT_HOSTNAME" = 1 ] || HOSTNAME_="$(ask 'hostname (blank for none): ')" ;;
   login)
-    CATEGORY=LOGIN
     while [ -z "$USERNAME" ]; do USERNAME="$(ask 'username: ')"; done
-    [ -n "$URL" ] || URL="$(ask 'url (blank for none): ')"
-    S1="$(ask_secret password)" ;;
+    [ "$GOT_URL" = 1 ] || URL="$(ask 'url (blank for none): ')" ;;
   basic-auth)
-    CATEGORY=API_CREDENTIAL
     while [ -z "$USERNAME" ]; do USERNAME="$(ask 'username (the client id): ')"; done
     case "$USERNAME" in *:*) echo "op-new-secret: a basic-auth username cannot contain ':' (RFC 7617)" >&2; exit 1 ;; esac
-    [ -n "$HOSTNAME_" ] || HOSTNAME_="$(ask 'hostname (blank for none): ')"
-    S1="$(ask_secret 'password, Enter alone if none' 1)"
+    [ "$GOT_HOSTNAME" = 1 ] || HOSTNAME_="$(ask 'hostname (blank for none): ')"
     S2="$(printf '%s:%s' "$USERNAME" "$S1" | base64 | tr -d '\n')" ;;
 esac
-[ -n "$NOTES" ] || NOTES="$(ask 'notes (blank for none): ')"
+[ "$GOT_NOTES" = 1 ] || NOTES="$(ask 'notes (blank for none): ')"
 
 echo >/dev/tty
 echo "About to create:" >/dev/tty
@@ -159,7 +170,7 @@ echo "  vault $VAULT · title \"$TITLE\" · category $CATEGORY" >/dev/tty
 echo "  notes: ${NOTES:-(none)}" >/dev/tty
 echo "  secret: ${#S1} characters" >/dev/tty
 [ -z "$S2" ] || echo "  basic-auth token (base64 user:password, no 'Basic ' prefix): ${#S2} characters" >/dev/tty
-[ "$(ask 'Create it? [y/N] ')" = y ] || { echo "aborted; nothing written" >&2; exit 1; }
+case "$(ask 'Create it? [y/N] ')" in y|Y|yes|YES|Yes) ;; *) false ;; esac || { echo "aborted; nothing written" >&2; exit 1; }
 
 # Secrets reach jq and op on stdin; only metadata travels by environment. Never a command line.
 # Tags and URL go as documented flags: they are metadata, so a command line is fine for them.
