@@ -21,7 +21,7 @@
 #       5 an item with this title already exists in the vault (use --allow-duplicate)
 set -euo pipefail
 
-usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 VAULT="" TITLE="" TYPE="" NOTES="" USERNAME="" HOSTNAME_="" URL="" ONCE=0 DUP=0 TAGS=()
 while [ $# -gt 0 ]; do
@@ -45,33 +45,37 @@ case "$TYPE" in password|api-credential|login|basic-auth) ;; *) echo "op-new-sec
 [ -n "$VAULT" ] && [ -n "$TITLE" ] || { echo "op-new-secret: --vault and --title are required" >&2; usage; }
 command -v op >/dev/null || { echo "op-new-secret: 1Password CLI (op) not installed" >&2; exit 4; }
 command -v jq >/dev/null || { echo "op-new-secret: jq not installed" >&2; exit 1; }
-{ : </dev/tty; } 2>/dev/null || { echo "op-new-secret: no terminal; run this in a terminal pane, not through a Claude Code \`!\` command" >&2; exit 3; }
+if ! { exec 3</dev/tty && [ -t 3 ]; } 2>/dev/null; then echo "op-new-secret: no terminal; run this in a terminal pane, not through a Claude Code \`!\` command" >&2; exit 3; fi
+exec 3<&-
+noinput() { echo "op-new-secret: no input from the terminal" >&2; exit 3; }
 
 # Visible prompt for metadata the flags did not supply.
-ask() { local __v; IFS= read -r -p "$1: " __v </dev/tty; printf '%s' "$__v"; }
+ask() { local __v; IFS= read -r -p "$1: " __v </dev/tty || noinput; printf '%s' "$__v"; }
 
 # Hidden prompt, entered twice unless --once; warns on surrounding whitespace.
 ask_secret() {
   local label="$1" allow_empty="${2:-0}" a b
   while :; do
-    IFS= read -r -s -p "$label (hidden): " a </dev/tty; echo >/dev/tty
+    IFS= read -r -s -p "$label (hidden): " a </dev/tty || noinput; echo >/dev/tty
     if [ -z "$a" ] && [ "$allow_empty" != 1 ]; then echo "  empty; try again" >/dev/tty; continue; fi
     if [ "$ONCE" != 1 ]; then
-      IFS= read -r -s -p "$label again: " b </dev/tty; echo >/dev/tty
+      IFS= read -r -s -p "$label again: " b </dev/tty || noinput; echo >/dev/tty
       [ "$a" = "$b" ] || { echo "  the two entries differ; try again" >/dev/tty; continue; }
     fi
     if [[ "$a" =~ ^[[:space:]] || "$a" =~ [[:space:]]$ ]]; then
-      IFS= read -r -p "  value starts or ends with whitespace; keep it as entered? [y/N] " k </dev/tty
+      IFS= read -r -p "  value starts or ends with whitespace; keep it as entered? [y/N] " k </dev/tty || noinput
       [ "$k" = y ] || continue
     fi
     printf '%s' "$a"; return 0
   done
 }
 
-timeout 30 op whoami >/dev/null 2>&1 || timeout 60 op signin >/dev/null </dev/tty || { echo "op-new-secret: not signed in to 1Password" >&2; exit 4; }
+# No `timeout` around op: it moves op into a background process group, where op cannot
+# read the terminal and Ctrl-C does not reach it. This call also authorizes and checks the vault.
+op vault get "$VAULT" --format json >/dev/null || { echo "op-new-secret: cannot open 1Password vault \"$VAULT\" (signed out, not authorized, or no such vault)" >&2; exit 4; }
 
 if [ "$DUP" != 1 ]; then
-  existing="$(timeout 30 op item list --vault "$VAULT" --format json | T="$TITLE" jq -r '.[] | select(.title == env.T) | .id' | head -1)"
+  existing="$(op item list --vault "$VAULT" --format json | T="$TITLE" jq -r '.[] | select(.title == env.T) | .id' | head -1)"
   [ -z "$existing" ] || { echo "op-new-secret: \"$TITLE\" already exists in $VAULT as $existing; pass --allow-duplicate to add another" >&2; exit 5; }
 fi
 
@@ -94,6 +98,7 @@ case "$TYPE" in
   basic-auth)
     CATEGORY=API_CREDENTIAL
     [ -n "$USERNAME" ] || USERNAME="$(ask 'username (the client id)')"
+    case "$USERNAME" in *:*) echo "op-new-secret: a basic-auth username cannot contain ':' (RFC 7617)" >&2; exit 1 ;; esac
     [ -n "$HOSTNAME_" ] || HOSTNAME_="$(ask 'hostname (blank for none)')"
     S1="$(ask_secret 'password (Enter for empty)' 1)"
     S2="$(printf '%s:%s' "$USERNAME" "$S1" | base64 | tr -d '\n')" ;;
@@ -107,33 +112,32 @@ echo "  vault $VAULT · title \"$TITLE\" · category $CATEGORY" >/dev/tty
 [ -z "$HOSTNAME_" ] || echo "  hostname: $HOSTNAME_" >/dev/tty
 [ -z "$URL" ] || echo "  url: $URL" >/dev/tty
 echo "  secret: ${#S1} characters" >/dev/tty
-[ -z "$S2" ] || echo "  basic-auth header value: ${#S2} characters" >/dev/tty
-IFS= read -r -p "Create it? [y/N] " ok </dev/tty
+[ -z "$S2" ] || echo "  basic-auth token (base64 user:password, no 'Basic ' prefix): ${#S2} characters" >/dev/tty
+IFS= read -r -p "Create it? [y/N] " ok </dev/tty || noinput
 [ "$ok" = y ] || { echo "aborted; nothing written" >&2; exit 1; }
 
 # Values travel by environment into jq and by stdin into op; never on a command line.
 TAGS_JSON="$(printf '%s\n' "${TAGS[@]+"${TAGS[@]}"}" | jq -R . | jq -sc 'map(select(length > 0))')"
 TEMPLATE="$(
-  T="$TITLE" C="$CATEGORY" TY="$TYPE" N="$NOTES" U="$USERNAME" H="$HOSTNAME_" L="$URL" S1="$S1" S2="$S2" TG="$TAGS_JSON" jq -n '
-    def f(id; type; purpose; label; v): {id: id, type: type, label: label, value: v} + (if purpose then {purpose: purpose} else {} end);
+  printf '%s\n%s\n' "$S1" "$S2" |
+  T="$TITLE" C="$CATEGORY" TY="$TYPE" N="$NOTES" U="$USERNAME" H="$HOSTNAME_" L="$URL" TG="$TAGS_JSON" jq -Rn '
+    def f($id; $type; $purpose; $lbl; $v): {id: $id, type: $type, label: $lbl, value: $v} + (if $purpose then {purpose: $purpose} else {} end);
+    [inputs] as [$s1, $s2] |
     {title: env.T, category: env.C, tags: (env.TG | fromjson),
      fields: (
        [f("notesPlain"; "STRING"; "NOTES"; "notesPlain"; env.N)]
-       + (if env.TY == "password" then [f("password"; "CONCEALED"; "PASSWORD"; "password"; env.S1)]
-          elif env.TY == "login" then [f("username"; "STRING"; "USERNAME"; "username"; env.U), f("password"; "CONCEALED"; "PASSWORD"; "password"; env.S1)]
-          else [f("username"; "STRING"; null; "username"; env.U), f("credential"; "CONCEALED"; null; "credential"; env.S1), f("hostname"; "STRING"; null; "hostname"; env.H)]
-               + (if env.TY == "basic-auth" then [f("basic_auth_header"; "CONCEALED"; null; "basic auth header"; env.S2)] else [] end)
+       + (if env.TY == "password" then [f("password"; "CONCEALED"; "PASSWORD"; "password"; $s1)]
+          elif env.TY == "login" then [f("username"; "STRING"; "USERNAME"; "username"; env.U), f("password"; "CONCEALED"; "PASSWORD"; "password"; $s1)]
+          else [f("username"; "STRING"; null; "username"; env.U), f("credential"; "CONCEALED"; null; "credential"; $s1), f("hostname"; "STRING"; null; "hostname"; env.H)]
+               + (if env.TY == "basic-auth" then [f("basic_auth_token"; "CONCEALED"; null; "basic_auth_token"; $s2)] else [] end)
           end))}
     + (if env.L != "" then {urls: [{href: env.L, primary: true}]} else {} end)'
 )"
 unset S1 S2
 
-created="$(printf '%s' "$TEMPLATE" | timeout 60 op item create --vault "$VAULT" --format json -)" || { unset TEMPLATE; echo "op-new-secret: op item create failed; nothing written" >&2; exit 1; }
+# op's JSON output carries the concealed values; only its id and references are kept.
+created="$(printf '%s' "$TEMPLATE" | op item create --vault "$VAULT" --format json -)" || { unset TEMPLATE; echo "op-new-secret: op item create failed; nothing written" >&2; exit 1; }
 unset TEMPLATE
-id="$(jq -r '.id' <<<"$created")"
-echo "created $id in $VAULT"
-case "$TYPE" in
-  password|login) echo "reference: op://$VAULT/$id/password" ;;
-  api-credential) echo "reference: op://$VAULT/$id/credential" ;;
-  basic-auth) echo "references: op://$VAULT/$id/credential (password) · op://$VAULT/$id/basic_auth_header (header value)" ;;
-esac
+summary="$(printf '%s' "$created" | jq -r '"created \(.id) in \(.vault.name)", (.fields[] | select(.type == "CONCEALED") | "reference: \(.reference)")')"
+unset created
+printf '%s\n' "$summary"

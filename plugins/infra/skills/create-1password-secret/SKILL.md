@@ -1,6 +1,6 @@
 ---
 name: create-1password-secret
-description: This skill should be used when a new secret value — a password, API key or token, a login, a client ID and secret, a basic-auth credential — has to be recorded in 1Password, and when the operator has a secret in hand that a session must not see. Splits a terminal pane to the right of the current Herdr pane and types an `op-new-secret` command there without running it; the operator presses Enter, and the script prompts for exactly the fields that item type needs, hiding and double-checking each secret, then creates the item and prints its id and `op://` reference, never the value. Triggers: "save this secret to 1Password", "record the new credential in 1Password", "store this API key in 1Password", "put the client ID in 1Password", "I have the secret ready", "add a 1Password item for this token", "keep a copy of this password in the vault". Distinct from `handle-a-found-credential` (a leaked credential to bound and revoke) — this records a value someone was given on purpose. NOT for reading a secret (`op-secret.sh`), rotating a value inside an existing item, or writing a secret into AWS Secrets Manager or a service config, though its `op://` reference can feed that step.
+description: This skill should be used when a new secret value — a password, API key or token, a login, a client ID and secret, a basic-auth credential — has to be recorded in 1Password, and when the operator has a secret in hand that a session must not see. Splits a terminal pane to the right of the current Herdr pane and types an `op-new-secret` command there without running it; the operator presses Enter, and the script prompts for exactly the fields that item type needs, hiding and double-checking each secret, then creates the item and prints its id and `op://` reference, never the value. Triggers: "save this secret to 1Password", "record the new credential in 1Password", "store this API key in 1Password", "put the client ID in 1Password", "I have the secret ready for 1Password", "add a 1Password item for this token", "keep a copy of this password in 1Password". Distinct from `handle-a-found-credential` (a leaked credential to bound and revoke) — this records a value someone was given on purpose. NOT for reading a secret (`op-secret.sh`), rotating a value inside an existing item, or writing a secret into AWS Secrets Manager or a service config, though its `op://` reference can feed that step.
 version: 1.0.0
 summary: Stage a prompting 1Password command in a new Herdr pane, typed but not run, so the operator enters a secret's values hidden and double-checked and the session only ever sees the new item's id and op:// reference.
 ---
@@ -9,7 +9,7 @@ summary: Stage a prompting 1Password command in a new Herdr pane, typed but not 
 
 A secret the operator holds must reach 1Password without passing through the session. Two routes look like they work and do not:
 
-- **A Claude Code `!` command or a Bash tool call** has no terminal, so a hidden `read` returns empty at once; the 2026-12-16 attempt created nothing on the first try and sent an empty value on the second.
+- **A Claude Code `!` command or a Bash tool call** has no terminal, so a hidden `read` returns empty at once.
 - **Pasting the value into the chat** puts it in the transcript, the one place it must never be.
 
 So the value is typed into a real terminal pane, which the session opens and pre-fills but never runs.
@@ -26,7 +26,7 @@ So the value is typed into a real terminal pane, which the session opens and pre
    op-new-secret-stage --vault <vault> --title "<title>" --type <type> --notes "<notes>" [--username <user>] [--hostname <host>] [--url <url>] [--tag <tag>]
    ```
 
-   It splits right, waits for the new shell's prompt, types the command, and focuses the pane. The stager refuses any `--password`, `--secret`, `--credential`, or `--value` argument, because a secret on a command line lands in shell history and `ps`. Outside Herdr it prints the command for the operator to run in their own terminal.
+   It splits right, waits for the new shell's prompt, types the command, and focuses the pane. The session never passes a value: the call carries metadata only, because anything in it is already in the transcript, shell history, and `ps`. Outside Herdr it prints the command for the operator to run in their own terminal.
 3. **Hand over in one line:** the pane is staged; press Enter there and answer the prompts. Then end the turn. The session has nothing to do until the operator reports back.
 4. **Read back without the value.** When the operator reports the item id, confirm it exists by metadata only:
 
@@ -39,7 +39,7 @@ So the value is typed into a real terminal pane, which the session opens and pre
 
 ## What the script does at the prompt
 
-`op-new-secret` (`scripts/op-new-secret.sh`) refuses to start without a terminal (exit 3), signs in to 1Password if needed, and stops if the vault already holds an item with that title (exit 5, `--allow-duplicate` to override). It prompts for the type's missing metadata visibly and for each secret hidden, twice unless `--once` is passed, and warns on leading or trailing whitespace, the usual sign of a bad paste. Before writing it shows the item, with each secret given only as a character count, and waits for `y`. Values travel to `jq` by environment and to `op item create` on stdin as a JSON template, so no value is ever on a command line. On success it prints the item id and its `op://` references.
+`op-new-secret` (`scripts/op-new-secret.sh`) refuses to start without a terminal (exit 3), signs in to 1Password if needed, and stops if the vault already holds an item with that title (exit 5, `--allow-duplicate` to override). It prompts for the type's missing metadata visibly and for each secret hidden, twice unless `--once` is passed, and warns on leading or trailing whitespace, the usual sign of a bad paste. Before writing it shows the item, with each secret given only as a character count, and waits for `y`. Values travel to `jq` by environment and to `op item create` on stdin as a JSON template, so no value is ever on a command line. Before reading anything it opens the vault, which also triggers 1Password's authorization. A basic-auth item stores the password as `credential` and the base64 `username:password` token, without the `Basic ` prefix, as `basic_auth_token`. On success it prints the item id and 1Password's own `op://` reference for each concealed field.
 
 ## Boundaries
 
