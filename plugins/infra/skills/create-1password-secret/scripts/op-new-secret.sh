@@ -24,10 +24,11 @@
 # length. One line per secret: multi-line values (PEM, JSON keys) are refused.
 #
 # Exit: 0 created · 1 aborted or failed · 2 usage · 3 no terminal or Ctrl-D · 4 op missing or signed out ·
-#       5 an item with this title already exists in the vault (use --allow-duplicate)
+#       5 an item with this title already exists in the vault (use --allow-duplicate) ·
+#       129 hang-up · 130 Ctrl-C · 131 Ctrl-\
 set -euo pipefail
 
-usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 VAULT="" TITLE="" TYPE="" NOTES="" USERNAME="" HOSTNAME_="" URL="" ONCE=0 DUP=0 TAGS=()
 GOT_NOTES=0 GOT_USERNAME=0 GOT_HOSTNAME=0 GOT_URL=0
@@ -64,6 +65,9 @@ trap '{ stty -echo -icanon min 0 time 0; cat >/dev/null; } </dev/tty 2>/dev/null
 trap 'exit 130' INT TERM
 trap 'exit 131' QUIT
 trap 'exit 129' HUP
+# Ignore Ctrl-Z: after a suspend the shell turns echo back on and `fg` resumes a hidden read
+# with echo on, showing the paste. Ctrl-C still cancels.
+trap '' TSTP TTIN TTOU
 noinput() { echo "op-new-secret: no input from the terminal" >&2; exit 3; }
 
 # Echo stays off from here to exit: read -s turns it back on as it returns, so per-read hiding

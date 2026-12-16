@@ -26,7 +26,7 @@ So the value is typed into a real terminal pane, which the session opens and pre
    op-new-secret-stage --vault <vault> --title "<title>" --type <type> --notes "<notes>" [--username <user>] [--hostname <host>] [--url <url>] [--tag <tag>]
    ```
 
-   Pass every metadata flag the type uses, an empty one (`--hostname ''`) included (a login or basic-auth username cannot be empty), so the only prompt the operator meets is the hidden one; the script asks for the secret first in any case. It splits right, waits for the new shell's prompt, types the command, and focuses the pane. The session never passes a value: the call carries metadata only, because anything in it is already in the transcript, shell history, and `ps`. Outside Herdr it prints the command for the operator to run in their own terminal.
+   Pass every metadata flag the type uses, an empty one (`--hostname ''`) included (a login or basic-auth username cannot be empty), so the only visible prompt is the closing `Create it? [y/N]`; the script asks for the secret first in any case. It splits right, waits for the new shell's prompt, types the command, and focuses the pane. The session never passes a value: the call carries metadata only, because anything in it is already in the transcript, shell history, and `ps`. Outside Herdr it prints the command for the operator to run in their own terminal.
 3. **Hand over in one line:** the pane is staged; press Enter there first, then paste only at the hidden prompt (pasted before Enter, the value lands on the command line and in shell history). When the stager printed `focused: false`, say to click into the new pane first. Remind the operator to clear the clipboard afterwards; this skill never reads or touches it. Then end the turn. The session has nothing to do until the operator reports back.
 4. **Read back without the value.** When the operator reports the item id, confirm it exists from the item list, which carries no field values:
 
@@ -45,5 +45,6 @@ So the value is typed into a real terminal pane, which the session opens and pre
 
 - The session never sees the value, so it cannot vouch for it. A wrong value shows up later, when the service that uses it fails, not here.
 - One item per run. A second secret means a second staged pane.
+- Accepted risk of "typed, not run": a value pasted at the shell prompt before Enter becomes part of the command line and lands in shell history. The hand-over says to press Enter first; the script discards anything pasted after Enter but before its hidden prompt.
 - One line per secret. A multi-line value (a PEM key, a JSON service-account key) is refused; store it in the 1Password app by hand.
 - Changing a value in an existing item is out of scope: `--allow-duplicate` adds a second item and never edits the first.
