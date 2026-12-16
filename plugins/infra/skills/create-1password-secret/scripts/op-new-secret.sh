@@ -17,7 +17,7 @@
 # or a Bash tool call has none, and the read returns empty. Values reach `op` on stdin as a JSON
 # template, never on any command line; nothing prints a value, only its length.
 #
-# Exit: 0 created · 1 aborted or failed · 2 usage · 3 no terminal · 4 op missing or signed out ·
+# Exit: 0 created · 1 aborted or failed · 2 usage · 3 no terminal or Ctrl-D · 4 op missing or signed out ·
 #       5 an item with this title already exists in the vault (use --allow-duplicate)
 set -euo pipefail
 
@@ -64,11 +64,15 @@ read_hidden() {
   IFS= read -r -s -n 65536 -p "$1" __v </dev/tty || noinput
   # A paste arrives at once, so a short drain suffices; bash 3.2 takes whole seconds only.
   local __t=0.2; [ "${BASH_VERSINFO[0]}" -ge 4 ] || __t=1
-  while IFS= read -r -s -t "$__t" __x </dev/tty; do __extra=1; done
+  # Drain one raw character at a time: a last pasted line with no newline still counts,
+  # and a bare Enter pressed after a paste that ended in a newline does not.
+  while IFS= read -r -s -n 1 -t "$__t" __x </dev/tty; do [ -z "$__x" ] || __extra=1; done
   # Raw mode reads Ctrl-D as a character, not end of input: treat it as a cancel.
   case "$__v" in *$'\004'*) echo >/dev/tty; echo "op-new-secret: cancelled" >&2; exit 3 ;; esac
   echo >/dev/tty
   [ "$__extra" = 0 ] || { echo "  that paste held more than one line; paste a single line" >/dev/tty; return 1; }
+  # Raw mode stores Backspace, arrows, and bracketed-paste markers as bytes; refuse them.
+  [[ ! "$__v" =~ [[:cntrl:]] ]] || { echo "  that entry held a control character (Backspace or an arrow key?); paste it again" >/dev/tty; return 1; }
   printf '%s' "$__v"
 }
 
@@ -121,7 +125,7 @@ case "$TYPE" in
     while [ -z "$USERNAME" ]; do USERNAME="$(ask 'username (the client id)')"; done
     case "$USERNAME" in *:*) echo "op-new-secret: a basic-auth username cannot contain ':' (RFC 7617)" >&2; exit 1 ;; esac
     [ -n "$HOSTNAME_" ] || HOSTNAME_="$(ask 'hostname (blank for none)')"
-    S1="$(ask_secret 'password (Enter for empty)' 1)"
+    S1="$(ask_secret 'password, Enter alone if none' 1)"
     S2="$(printf '%s:%s' "$USERNAME" "$S1" | base64 | tr -d '\n')" ;;
 esac
 [ -n "$NOTES" ] || NOTES="$(ask 'notes (blank for none)')"
@@ -138,7 +142,7 @@ echo "  secret: ${#S1} characters" >/dev/tty
 IFS= read -r -p "Create it? [y/N] " ok </dev/tty || noinput
 [ "$ok" = y ] || { echo "aborted; nothing written" >&2; exit 1; }
 
-# Values travel by environment into jq and by stdin into op; never on a command line.
+# Secrets reach jq and op on stdin; only metadata travels by environment. Never a command line.
 TAGS_JSON="$(printf '%s\n' "${TAGS[@]+"${TAGS[@]}"}" | jq -R . | jq -sc 'map(select(length > 0))')"
 TEMPLATE="$(
   printf '%s\n%s\n' "$S1" "$S2" |
@@ -163,3 +167,4 @@ unset TEMPLATE
 summary="$(printf '%s' "$created" | jq -r '"created \(.id) in \(.vault.name)", (.fields[] | select(.type == "CONCEALED") | "reference: \(.reference)")')"
 unset created
 printf '%s\n' "$summary"
+echo "If you pasted the value, clear it from your clipboard." >/dev/tty
