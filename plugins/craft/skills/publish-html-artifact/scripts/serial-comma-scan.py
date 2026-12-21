@@ -18,8 +18,8 @@ item, and a list around an inline tag that carries a title, alt, aria-label, or 
 attribute. The conjunction section checks and, but, or, nor, so, and yet only; it passes a
 clause comma in a sentence that already holds a comma (an introductory phrase, an aside)
 as a list close; it flags a correct Oxford comma after an item longer than six words or
-between quoted items. Prints a final count line; exit 0 always,
-since the reading is the check.
+between quoted items. Commas inside numbers (1,200) are masked first. Plural possessives
+(users' roles) end an item. Prints a final count line and exits 0: the reading is the check.
 """
 import html
 import re
@@ -29,8 +29,8 @@ ITEM = r"(?:[^,;\"'`<>|.:\n]|[.:](?!\s)|(?<=\w)'(?=\w))"
 PATTERN = re.compile(
     r"(?i)(" + ITEM + r"{1,120}),\s+(" + ITEM + r"{1,120}?)\s+(and/or|and|or|nor|&)\s+(?=(\S+(?:\s+\S+){0,2}))"
 )
-BLOCK = r"td|th|li|p|div|tr|h\d|ul|ol|table|section|header|footer|nav|figure|pre"
-ATTRS = re.compile(r"\b(?:title|alt|aria-label|content)\s*=\s*\"([^\"]*)\"")
+BLOCK = r"td|th|li|p|div|tr|h\d|ul|ol|table|section|header|footer|nav|figure|pre|dt|dd|caption|summary|button|blockquote|main|article|aside"
+ATTRS = re.compile(r"(?<![\w-])(?:title|alt|aria-label|content)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')")
 
 
 def newlines(match, sep=""):
@@ -38,20 +38,21 @@ def newlines(match, sep=""):
 
 
 def text_of(raw):
-    text = re.sub(r"<!--.*?-->|<style\b.*?</style>", newlines, raw, flags=re.S | re.I)
+    text = re.sub(r"<!--.*?-->|<style\b.*?</style>|<script(?![^>]*application/json)\b[^>]*>.*?</script>", newlines, raw, flags=re.S | re.I)
     text = re.sub(
         r"<[A-Za-z][^>]*>",
-        lambda m: " | ".join([""] + ATTRS.findall(m.group(0)) + [""]) + newlines(m)
+        lambda m: " | ".join([""] + ["".join(v) for v in ATTRS.findall(m.group(0))] + [""]) + newlines(m)
         if ATTRS.search(m.group(0)) else m.group(0),
         text,
     )
     text = re.sub(r"<br\b[^>]*>", lambda m: newlines(m, " "), text, flags=re.I)
     text = re.sub(r"</?(?:" + BLOCK + r")\b[^>]*>", lambda m: newlines(m, " | "), text, flags=re.I)
     text = re.sub(r"</?[A-Za-z!][^>]*>", newlines, text)
-    return html.unescape(text).replace("\u00a0", " ")
+    text = html.unescape(text).replace("\u00a0", " ")
+    return re.sub(r"(?<=\d),(?=\d{3}\b)", "\u2009", text)  # mask digit-group commas
 
 
-CONJ = re.compile(r",\s+(and/or|and|or|but|so|nor|yet|&)(?=\s)", re.I)
+CONJ = re.compile(r",\s+(and/or|and|or|but|so|nor|yet|&)(?=[\s,])", re.I)
 
 hits = 0
 conj = 0
