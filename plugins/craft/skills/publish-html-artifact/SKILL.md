@@ -1,8 +1,8 @@
 ---
 name: publish-html-artifact
-description: This skill should be used whenever a document, plan, runbook, report, write-up, tracker or any other readable page is to be published as a claude.ai Artifact — build it as a plain HTML page from the house template, never as a Claude Docs (Docs viewer) document. Produces one-column HTML where prose, tables and figures share a single width, and for a runbook adds phased step tables whose Status column lives in the page's shared db so the text never goes stale. Triggers: "make an artifact", "publish this as a page", "write up the plan", "make a runbook", "turn this into a doc", "put this in an artifact", "share this as a page", "rewrite the plan doc", "make a tracker for this", "fix the layout of the artifact", "make the tables the same width". Distinct from the built-in `docs` skill and the Docs Artifact type (Claude Docs viewer, fixed text column, content-sized tables) — this replaces them for every document, by the user's standing instruction. Distinct from `artifact-design` (generic page design guidance, which this applies through its template) and from `confluence-page` (a page on Confluence, not claude.ai). NOT for slides, a canvas design or a dashboard of live metrics — use those Artifact types; NOT for a .docx/.pdf file the user asks for by format.
+description: This skill should be used whenever a document, plan, runbook, report, write-up, tracker, or any other readable page is to be published as a claude.ai Artifact — build it as a plain HTML page from the house template, never as a Claude Docs (Docs viewer) document. Produces one-column HTML where prose, tables, and figures share a single width, and for a runbook adds phased step tables whose Status column lives in the page's shared db so the text never goes stale. Triggers: "make an artifact", "publish this as a page", "write up the plan", "make a runbook", "turn this into a doc", "put this in an artifact", "share this as a page", "rewrite the plan doc", "make a tracker for this", "fix the layout of the artifact", "make the tables the same width". Distinct from the built-in `docs` skill and the Docs Artifact type (Claude Docs viewer, fixed text column, content-sized tables) — this replaces them for every document, by the user's standing instruction. Distinct from `artifact-design` (generic page design guidance, which this applies through its template) and from `confluence-page` (a page on Confluence, not claude.ai). NOT for slides, a canvas design, or a dashboard of live metrics — use those Artifact types; NOT for a .docx/.pdf file the user asks for by format.
 version: 1.0.0
-summary: Publishes documents, plans, runbooks and reports as plain HTML Artifacts from one adjustable house template — never the Claude Docs viewer — with a db-backed Status column so runbooks never go stale.
+summary: Publishes documents, plans, runbooks, and reports as plain HTML Artifacts from one adjustable house template — never the Claude Docs viewer — with a db-backed Status column so runbooks never go stale.
 ---
 
 # publish-html-artifact — documents as HTML pages, never the Docs viewer
@@ -15,7 +15,7 @@ Every document that becomes a claude.ai Artifact is a plain HTML page built from
 2. A runbook keeps shared state, so load `artifact-capabilities` before writing it (the tool requires this for any `capabilities`). A static page does not need it.
 3. Decide the shape:
    - **Runbook** — work to be followed to completion (a migration, a rollout, a cutover). Phased steps, owners, checks, live status. §3.
-   - **Static page** — a plan, report, decision record or explainer that is read, not worked. Same template minus the runbook blocks.
+   - **Static page** — a plan, report, decision record, or explainer that is read, not worked. Same template minus the runbook blocks.
 
 ## 2. Build from the template
 
@@ -47,7 +47,7 @@ A runbook's text says what to do and how to know it is done; it never says how f
 
 ## 4. Publish and hand over
 
-- **Scan for the serial comma before every publish**, first or republish: `python3 scripts/serial-comma-scan.py index.html` (path relative to this skill) lists each "A, B and C" shape in the page text. Read every hit and add the Oxford comma to each real list of three or more; leave two-item lists, appositives, and compound items alone. The publish tools send the file without passing it through the prose hooks, so this scan is the only check on a page.
+- **Scan for the serial comma before every publish**, first or republish, on the exact text sent: the page file for `publish_files` or `publish_version`, each `edit_version` `new_text` (write it to a scratch file), and the title and `description`. Run `python3 "${CLAUDE_SKILL_DIR}/scripts/serial-comma-scan.py" <file>...`; it prints each "A, B and C" shape and a count. Read every hit and add the Oxford comma to each real list of three or more; leave two-item lists, appositives, and compound items alone. No hook reads what the artifact tools send, so this scan is the only check on a page.
 - Publish with `icon` (one generic word, first publish only) and a one-sentence `description`.
 - Rewriting a page published earlier: republish the same file path, or pass its `url` after a `read`. A page that started life as a Docs doc cannot become HTML at the same link: publish a new page, then replace the doc's content with one line pointing to it.
 - A page with `db` is organization-internal and private until shared: tell the user who needs it shared, and with what access (edit, to set statuses).
