@@ -7,11 +7,11 @@ Reads each file whole, drops comments and <style>, turns block tags into a " | "
 table cells and paragraphs never fuse, keeps the text of title, alt, aria-label, and
 content attributes, deletes inline tags, and decodes entities. Then prints each
 "A, B and C" shape (and, or, nor, and/or) with its line number and the words after the
-conjunction. Items may hold dots and colons inside a token (sts:AssumeRole, main.tf,
-v1.2) and parentheses. It still over-matches (two-item lists after a clause comma,
+conjunction. Items may hold parentheses and in-token dots or colons (sts:AssumeRole, main.tf, v1.2). It still over-matches (two-item lists after a clause comma,
 appositives, items that contain "and"); read every hit and fix only real lists of
 three or more. Known gaps: an item wrapped across a source line, lists of quoted items
-("a", "b" and "c"), and text inside backticks. Prints a final count line; exit 0 always,
+("a", "b" and "c"), text inside backticks, an abbreviation such as "e.g." inside an
+item, and a list around an inline tag that carries a title attribute. Prints a final count line; exit 0 always,
 since the reading is the check.
 """
 import html
