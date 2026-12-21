@@ -22,7 +22,8 @@ clause comma in a sentence that already holds a comma (an introductory phrase, a
 as a list close; it flags a correct Oxford comma after an item longer than six words or
 between quoted items. Commas inside numbers (1,200) are masked before both sections run. Plural possessives
 (users' roles) end an item. In script code a comparison such as a<b reads as a tag and hides
-the text up to the next >. Prints a final count line and exits 0: the reading is the check.
+the text up to the next >; a literal < or > in prose ends an item. Multi-word subordinators
+(even though, as long as) are not scanned. Prints a final count line and exits 0: the reading is the check.
 """
 import html
 import re
@@ -73,7 +74,7 @@ for path in sys.argv[1:]:
         shown = " ".join((match.group(0) + match.group(4)).split())
         print(f"{path}:{line}: …{shown[-100:]}")
     offset = 0
-    for segment in re.split(r'((?<=[.;:?!|])[)\u201d\u2019]?\s+|\n\s*\n|")', text):
+    for segment in re.split(r'((?<=[.;:?!|])[)\u201d\u2019\']?\s+|\n\s*\n|")', text):
         for match in CONJ.finditer(segment):
             chunks = segment[:match.start()].split(",")
             if (len(chunks) >= 2 and len(chunks[-1].split()) <= 6 and match.group(1).lower() in ("and", "or", "nor", "and/or", "&")
