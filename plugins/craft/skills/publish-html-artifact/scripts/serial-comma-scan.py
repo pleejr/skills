@@ -6,7 +6,7 @@ Usage: serial-comma-scan.py FILE...   (an index.html or a plain-text file holdin
 Two sections: lists of three or more missing the Oxford comma, then commas before a
 conjunction (and, or, but, so, nor, yet) that close no list.
 
-Reads each file whole, drops comments and <style>, turns block tags into a " | " break so
+Reads each file whole, drops comments and <style> (scripts stay: their strings render as text), turns block tags into a " | " break so
 table cells and paragraphs never fuse, keeps the text of title, alt, aria-label, and
 content attributes, deletes inline tags, and decodes entities. Then prints each
 "A, B and C" shape (and, or, nor, and/or) with its line number and the words after the
@@ -39,7 +39,7 @@ def newlines(match, sep=""):
 
 
 def text_of(raw):
-    text = re.sub(r"<!--.*?-->|<style\b.*?</style>|<script(?![^>]*application/json)\b[^>]*>.*?</script>", newlines, raw, flags=re.S | re.I)
+    text = re.sub(r"<!--.*?-->|<style\b.*?</style>", newlines, raw, flags=re.S | re.I)
     text = re.sub(
         r"<[A-Za-z][^>]*>",
         lambda m: " | ".join([""] + ["".join(v) for v in ATTRS.findall(m.group(0))] + [""]) + newlines(m)
