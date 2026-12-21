@@ -47,6 +47,7 @@ A runbook's text says what to do and how to know it is done; it never says how f
 
 ## 4. Publish and hand over
 
+- **Scan for the serial comma before every publish**, first or republish: `python3 scripts/serial-comma-scan.py index.html` (path relative to this skill) lists each "A, B and C" shape in the page text. Read every hit and add the Oxford comma to each real list of three or more; leave two-item lists, appositives, and compound items alone. The publish tools send the file without passing it through the prose hooks, so this scan is the only check on a page.
 - Publish with `icon` (one generic word, first publish only) and a one-sentence `description`.
 - Rewriting a page published earlier: republish the same file path, or pass its `url` after a `read`. A page that started life as a Docs doc cannot become HTML at the same link: publish a new page, then replace the doc's content with one line pointing to it.
 - A page with `db` is organization-internal and private until shared: tell the user who needs it shared, and with what access (edit, to set statuses).
@@ -57,6 +58,7 @@ A runbook's text says what to do and how to know it is done; it never says how f
 - [ ] Built from `assets/template.html`; no `{{` left.
 - [ ] Lead is the goal alone, no links; tickets sit in the `.refs` list.
 - [ ] Every table full width with `<colgroup>`; no element narrower or wider than `--w`.
-- [ ] No status prose, counts or "as of" lines in the text.
+- [ ] No status prose, counts, or "as of" lines in the text.
+- [ ] `serial-comma-scan.py` run on the final file; every real list of three or more carries the Oxford comma.
 - [ ] Runbook: checks are observable values; db rules declared; seeded statuses verified; rules verified at `interact`.
 - [ ] Never the Docs type, the `docs` skill, or the Claude Docs connector.
