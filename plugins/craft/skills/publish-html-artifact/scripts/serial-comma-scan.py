@@ -14,7 +14,10 @@ conjunction. Items may hold parentheses and in-token dots or colons (sts:AssumeR
 appositives, items that contain "and"); read every hit and fix only real lists of
 three or more. Known gaps: an item wrapped across a source line, lists of quoted items
 ("a", "b" and "c"), text inside backticks, an abbreviation such as "e.g." inside an
-item, and a list around an inline tag that carries a title attribute. Prints a final count line; exit 0 always,
+item, and a list around an inline tag that carries a title, alt, aria-label, or content
+attribute. The conjunction section passes a clause comma in a sentence that already holds
+a comma (an introductory phrase, an aside) as a list close, and flags a correct Oxford comma
+after an item longer than six words. Prints a final count line; exit 0 always,
 since the reading is the check.
 """
 import html
@@ -47,7 +50,7 @@ def text_of(raw):
     return html.unescape(text).replace("\u00a0", " ")
 
 
-CONJ = re.compile(r",\s+(and|or|but|so|nor|yet)\s", re.I)
+CONJ = re.compile(r",\s+(and/or|and|or|but|so|nor|yet|&)(?=\s)", re.I)
 
 hits = 0
 conj = 0
@@ -62,10 +65,11 @@ for path in sys.argv[1:]:
         shown = " ".join((match.group(0) + match.group(4)).split())
         print(f"{path}:{line}: …{shown[-100:]}")
     offset = 0
-    for segment in re.split(r"((?<=[.;:?!|])\s+|\n\s*\n)", text):
+    for segment in re.split(r'((?<=[.;:?!|])\s+|\n\s*\n|")', text):
         for match in CONJ.finditer(segment):
             chunks = segment[:match.start()].split(",")
-            if len(chunks) >= 2 and len(chunks[-1].split()) <= 6 and match.group(1).lower() in ("and", "or"):
+            if (len(chunks) >= 2 and len(chunks[-1].split()) <= 6 and match.group(1).lower() in ("and", "or")
+                    and not re.match(r"\s*(and|or)\s", chunks[-1])):
                 continue  # closes a list: "a, b, and c"
             conj += 1
             line = text.count("\n", 0, offset + match.start()) + 1
