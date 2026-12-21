@@ -15,9 +15,10 @@ appositives, items that contain "and"); read every hit and fix only real lists o
 three or more. Known gaps: an item wrapped across a source line, lists of quoted items
 ("a", "b" and "c"), text inside backticks, an abbreviation such as "e.g." inside an
 item, and a list around an inline tag that carries a title, alt, aria-label, or content
-attribute. The conjunction section passes a clause comma in a sentence that already holds
-a comma (an introductory phrase, an aside) as a list close, and flags a correct Oxford comma
-after an item longer than six words. Prints a final count line; exit 0 always,
+attribute. The conjunction section checks and, but, or, nor, so, and yet only; it passes a
+clause comma in a sentence that already holds a comma (an introductory phrase, an aside)
+as a list close; it flags a correct Oxford comma after an item longer than six words or
+between quoted items. Prints a final count line; exit 0 always,
 since the reading is the check.
 """
 import html
@@ -68,7 +69,7 @@ for path in sys.argv[1:]:
     for segment in re.split(r'((?<=[.;:?!|])\s+|\n\s*\n|")', text):
         for match in CONJ.finditer(segment):
             chunks = segment[:match.start()].split(",")
-            if (len(chunks) >= 2 and len(chunks[-1].split()) <= 6 and match.group(1).lower() in ("and", "or")
+            if (len(chunks) >= 2 and len(chunks[-1].split()) <= 6 and match.group(1).lower() in ("and", "or", "nor", "and/or", "&")
                     and not re.match(r"\s*(and|or)\s", chunks[-1])):
                 continue  # closes a list: "a, b, and c"
             conj += 1
