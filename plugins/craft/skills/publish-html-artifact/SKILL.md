@@ -22,7 +22,7 @@ Every document that becomes a claude.ai Artifact is a plain HTML page built from
 Copy `assets/template.html` to the scratchpad (one folder per page, `index.html`), then fill it. Keep the template's structure and tokens: that is what makes every page share one layout and what lets the layout be changed in one place.
 
 - **One width.** Everything — paragraphs, lists, tables, figures — spans `--w`. Tables use `width: 100%`.
-- **Columns fit their content.** Give every short-value column (numbers, IDs, dates, owners, statuses, short codes) class `fit` on its `th` and every `td`: it shrinks to its longest value and never wraps. Long-text columns take the space left and wrap. A column whose values run past about 30 characters is a text column, not `fit`. The `<colgroup>` classes (`c-num`, `c-owner`, `c-status`, `c-date`) stay as minimum widths.
+- **Columns fit their content.** Give every short-value column (numbers, IDs, dates, owners, statuses, short codes) class `fit` on its `th` and every `td`: it shrinks to its longest value and never wraps. Long-text columns take the space left and wrap. A column whose values run past about 30 characters is a text column, not `fit`. Keep `fit` headers as short as the values.
 - **Layout changes go to the tokens**, not per element: `--w`, `--gap-section`, `--gap-block`, `--radius`, the fonts, and the palette. When the user asks for a layout change (wider, tighter, different spacing), change the token in this page. Change it in `assets/template.html` too when it should hold for future pages.
 - **Placeholders** are `{{…}}`. Replace every one; a page that ships with a `{{` is unfinished (`grep -c '{{' index.html` must be 0).
 - **Figures** are inline SVG drawn with the tokens (`var(--fg)`, `var(--muted)`, `var(--accent)`), inside `.figure`. Words in the drawing are only facts stated elsewhere on the page.
@@ -59,7 +59,7 @@ A runbook's text says what to do and how to know it is done; it never says how f
 
 - [ ] Built from `assets/template.html`; no `{{` left.
 - [ ] Lead is the goal alone, no links; tickets sit in the `.refs` list.
-- [ ] Every table full width; every short-value column carries `fit` and shows no wrapped value; no element narrower or wider than `--w`.
+- [ ] Every table full width; every short-value column carries `fit` on its `th` and every `td`, and no `fit` value runs past about 30 characters; no element narrower or wider than `--w`.
 - [ ] No status prose, counts, or "as of" lines in the text.
 - [ ] `serial-comma-scan.py` run on the final file, the title, and the description; every real list of three or more carries the Oxford comma and every other comma before a conjunction is deleted or reworded; the by-eye checks in §4 are done.
 - [ ] Titles, headings, and tabs follow the §2 title-case rule.
