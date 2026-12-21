@@ -59,7 +59,7 @@ A runbook's text says what to do and how to know it is done; it never says how f
 
 - [ ] Built from `assets/template.html`; no `{{` left.
 - [ ] Lead is the goal alone, no links; tickets sit in the `.refs` list.
-- [ ] Every table full width; every short-value column carries `fit` on its `th` and every `td`, and no `fit` value runs past about 30 characters; no element narrower or wider than `--w`.
+- [ ] Every table full width; every short-value column carries `fit` on its `th` and every `td`; no `fit` value runs past about 30 characters; no element narrower or wider than `--w`.
 - [ ] No status prose, counts, or "as of" lines in the text.
 - [ ] `serial-comma-scan.py` run on the final file, the title, and the description; every real list of three or more carries the Oxford comma and every other comma before a conjunction is deleted or reworded; the by-eye checks in §4 are done.
 - [ ] Titles, headings, and tabs follow the §2 title-case rule.
