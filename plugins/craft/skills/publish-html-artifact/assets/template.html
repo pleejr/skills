@@ -69,15 +69,16 @@ pre { margin: 0; font-family: var(--font-mono); font-size: 13px; background: var
 .refs span { color: var(--muted); min-width: 0; }
 .sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .sec-count { font-family: var(--font-mono); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-/* Tables: always the full column width, fixed layout, scroll inside on phones. */
+/* Tables: always the full column width; short columns fit their values (.fit), text columns take the rest; scroll inside on phones. */
 .tablewrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); }
-table { width: 100%; min-width: 760px; border-collapse: collapse; table-layout: fixed; }
+table { width: 100%; min-width: 760px; border-collapse: collapse; table-layout: auto; }
 th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--rule); }
 tr:last-child td { border-bottom: 0; }
 th { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); background: var(--bg); }
 td.num { font-family: var(--font-mono); font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
-td.nowrap { white-space: nowrap; }
-col.c-num { width: 56px; } col.c-owner { width: 120px; } col.c-status { width: 150px; } col.c-date { width: 130px; }
+/* Short-value columns (numbers, IDs, dates, owners, statuses, short codes) shrink to their longest value and never wrap;
+   the text columns share what is left and wrap. */
+th.fit, td.fit { width: 1%; white-space: nowrap; }
 /* Figures: inline SVG drawn with the tokens, same width as everything else. */
 .figure { border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); padding: 16px; overflow-x: auto; }
 .figure svg { display: block; width: 100%; min-width: 640px; height: auto; }
@@ -88,7 +89,7 @@ col.c-num { width: 56px; } col.c-owner { width: 120px; } col.c-status { width: 1
 .bar span { display: block; height: 100%; }
 .b-done { background: var(--done); } .b-progress { background: var(--progress); } .b-blocked { background: var(--blocked); }
 tr[data-status="done"] td.step { color: var(--muted); }
-select.status { width: 100%; font: inherit; font-size: 13px; font-weight: 500; padding: 4px 8px; border-radius: 6px; border: 1px dashed var(--rule); background: transparent; color: var(--muted); cursor: pointer; }
+select.status { width: 100%; min-width: 9.5em; font: inherit; font-size: 13px; font-weight: 500; padding: 4px 8px; border-radius: 6px; border: 1px dashed var(--rule); background: transparent; color: var(--muted); cursor: pointer; }
 select.status:disabled { cursor: default; opacity: 1; }
 select.status[data-v="done"] { background: var(--done-soft); color: var(--done); border: 1px solid transparent; }
 select.status[data-v="in_progress"] { background: var(--progress-soft); color: var(--progress); border: 1px solid transparent; }
@@ -128,10 +129,9 @@ footer { font-size: 13px; color: var(--muted); }
     <p class="note">{{One sentence on what this section fixes.}}</p>
     <div class="tablewrap">
       <table>
-        <colgroup><col><col class="c-owner"><col class="c-date"></colgroup>
-        <thead><tr><th>{{Item}}</th><th>{{By}}</th><th>{{Date}}</th></tr></thead>
+        <thead><tr><th>{{Item}}</th><th class="fit">{{By}}</th><th class="fit">{{Date}}</th></tr></thead>
         <tbody>
-          <tr><td>{{…}}</td><td>{{…}}</td><td class="num">{{YYYY-MM-DD}}</td></tr>
+          <tr><td>{{…}}</td><td class="fit">{{…}}</td><td class="num fit">{{YYYY-MM-DD}}</td></tr>
         </tbody>
       </table>
     </div>
@@ -167,12 +167,11 @@ footer { font-size: 13px; color: var(--muted); }
       <div class="sec-head"><h2 id="ph${p.id}">${p.title}</h2><span class="sec-count" id="count${p.id}"></span></div>
       <p class="note">${p.note}</p>
       <div class="tablewrap"><table>
-        <colgroup><col class="c-num"><col><col class="c-owner"><col><col class="c-status"></colgroup>
-        <thead><tr><th>#</th><th>Step</th><th>Owner</th><th>Done when</th><th>Status</th></tr></thead>
+        <thead><tr><th class="fit">#</th><th>Step</th><th class="fit">Owner</th><th>Done when</th><th class="fit">Status</th></tr></thead>
         <tbody>${p.steps.map(([n, step, owner, check]) => `
           <tr data-status="">
-            <td class="num">${n}</td><td class="step">${step}</td><td class="nowrap">${owner}</td><td>${check}</td>
-            <td><select class="status" id="st-${docId(n)}" aria-label="Status of step ${n}" data-v="" disabled>
+            <td class="num fit">${n}</td><td class="step">${step}</td><td class="fit">${owner}</td><td>${check}</td>
+            <td class="fit"><select class="status" id="st-${docId(n)}" aria-label="Status of step ${n}" data-v="" disabled>
               ${OPTIONS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}
             </select></td>
           </tr>`).join("")}
