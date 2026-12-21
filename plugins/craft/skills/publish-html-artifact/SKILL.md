@@ -22,13 +22,14 @@ Every document that becomes a claude.ai Artifact is a plain HTML page built from
 Copy `assets/template.html` to the scratchpad (one folder per page, `index.html`), then fill it. Keep the template's structure and tokens: that is what makes every page share one layout, and what lets the layout be changed in one place.
 
 - **One width.** Everything — paragraphs, lists, tables, figures — spans `--w`. Tables use `width: 100%` and `table-layout: fixed`, with `<colgroup>` classes (`c-num`, `c-owner`, `c-status`, `c-date`) for the narrow columns, so every table on the page lines up.
-- **Layout changes go to the tokens**, not per element: `--w`, `--gap-section`, `--gap-block`, `--radius`, the fonts and the palette. When the user asks for a layout change (wider, tighter, different spacing), change the token in this page and, if it should hold for future pages, in `assets/template.html` too.
+- **Layout changes go to the tokens**, not per element: `--w`, `--gap-section`, `--gap-block`, `--radius`, the fonts, and the palette. When the user asks for a layout change (wider, tighter, different spacing), change the token in this page and, if it should hold for future pages, in `assets/template.html` too.
 - **Placeholders** are `{{…}}`. Replace every one; a page that ships with a `{{` is unfinished (`grep -c '{{' index.html` must be 0).
 - **Figures** are inline SVG drawn with the tokens (`var(--fg)`, `var(--muted)`, `var(--accent)`), inside `.figure`. Words in the drawing are only facts stated elsewhere on the page.
 - **Header:** the lead states the goal in one or two plain sentences, with no links and no current state. Tickets go in the `.refs` list beneath it, one row each: the key as a link, then what that ticket covers in a few words. Never thread ticket links through the lead's prose.
 - **Self-explanatory tables.** Column headers, plain actions, and checks that name their value carry the page; when a step is unclear, simplify the table.
 - **Voice:** briefing register — sections open with their point, specifics over adjectives. No status prose (below).
 - **Title:** `<title>` is the page's name, two to four words; the explanation goes in the publish `description`.
+- **Title case** for the title, every heading, and every tab: capitalize each word except articles, conjunctions, and short prepositions (`a`, `the`, `and`, `or`, `of`, `in`, `to`, `per`, `vs.`), which stay lowercase unless they open or close the title or follow a colon. Identifiers keep their own case (`ww-dev`).
 
 ## 3. Runbooks: written to be followed, never to go stale
 
@@ -47,7 +48,7 @@ A runbook's text says what to do and how to know it is done; it never says how f
 
 ## 4. Publish and hand over
 
-- **Scan for the serial comma before every publish**, first or republish, on the exact text sent: the page file for `publish_files` or `publish_version`, each `edit_version` `new_text` (write it to a scratch file), and the title and `description`. Run `python3 "${CLAUDE_SKILL_DIR}/scripts/serial-comma-scan.py" <file>...`; it prints each "A, B and C" shape and a count. Read every hit and add the Oxford comma to each real list of three or more; leave two-item lists, appositives, and compound items alone. No hook reads what the artifact tools send, so this scan is the only check on a page.
+- **Scan for the serial comma before every publish**, first or republish. Keep the page file locally, apply every change to it (an `edit_version` too), and scan the whole file, plus a scratch file holding the title and `description`: `python3 "${CLAUDE_SKILL_DIR}/scripts/serial-comma-scan.py" index.html <meta-file>`. It prints each "A, B and C" shape and a count. Read every hit and add the Oxford comma to each real list of three or more; leave two-item lists, appositives, and compound items alone. No hook checks the serial comma in what the artifact tools send, so this scan is the only check on a page.
 - Publish with `icon` (one generic word, first publish only) and a one-sentence `description`.
 - Rewriting a page published earlier: republish the same file path, or pass its `url` after a `read`. A page that started life as a Docs doc cannot become HTML at the same link: publish a new page, then replace the doc's content with one line pointing to it.
 - A page with `db` is organization-internal and private until shared: tell the user who needs it shared, and with what access (edit, to set statuses).
@@ -59,6 +60,7 @@ A runbook's text says what to do and how to know it is done; it never says how f
 - [ ] Lead is the goal alone, no links; tickets sit in the `.refs` list.
 - [ ] Every table full width with `<colgroup>`; no element narrower or wider than `--w`.
 - [ ] No status prose, counts, or "as of" lines in the text.
-- [ ] `serial-comma-scan.py` run on the final file; every real list of three or more carries the Oxford comma.
+- [ ] `serial-comma-scan.py` run on the final file and the title and description; every real list of three or more carries the Oxford comma.
+- [ ] Titles, headings, and tabs in title case: capitalize each word except articles, conjunctions, and short prepositions (`a`, `and`, `of`, `vs.`), which stay lowercase unless first or last.
 - [ ] Runbook: checks are observable values; db rules declared; seeded statuses verified; rules verified at `interact`.
 - [ ] Never the Docs type, the `docs` skill, or the Claude Docs connector.

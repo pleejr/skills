@@ -10,15 +10,17 @@ content attributes, deletes inline tags, and decodes entities. Then prints each
 conjunction. Items may hold dots and colons inside a token (sts:AssumeRole, main.tf,
 v1.2) and parentheses. It still over-matches (two-item lists after a clause comma,
 appositives, items that contain "and"), so read every hit and fix only real lists of
-three or more. Prints a final count line; exit 0 always, since the reading is the check.
+three or more. Known gaps: an item wrapped across a source line, lists of quoted items
+("a", "b" and "c"), and text inside backticks. Prints a final count line; exit 0 always,
+since the reading is the check.
 """
 import html
 import re
 import sys
 
-ITEM = r"(?:[^,;\"'`<>|.:\n]|[.:](?!\s))"
+ITEM = r"(?:[^,;\"'`<>|.:\n]|[.:](?!\s)|(?<=\w)'(?=\w))"
 PATTERN = re.compile(
-    r"(" + ITEM + r"{1,60}),\s+(" + ITEM + r"{1,60}?)\s+(and|or)\s+(?=(\S+(?:\s+\S+){0,2}))"
+    r"(" + ITEM + r"{1,120}),\s+(" + ITEM + r"{1,120}?)\s+(and|or)\s+(?=(\S+(?:\s+\S+){0,2}))"
 )
 BLOCK = r"td|th|li|p|div|tr|h\d|ul|ol|table|section|header|footer|nav|figure|pre"
 ATTRS = re.compile(r"\b(?:title|alt|aria-label|content)\s*=\s*\"([^\"]*)\"")
