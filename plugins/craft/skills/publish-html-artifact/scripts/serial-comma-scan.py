@@ -13,12 +13,13 @@ content attributes, deletes inline tags, and decodes entities. Then prints each
 conjunction. Items may hold parentheses and in-token dots or colons (sts:AssumeRole, main.tf, v1.2). It still over-matches (two-item lists after a clause comma,
 appositives, items that contain "and"); read every hit and fix only real lists of
 three or more. Known gaps: an item wrapped across a source line, lists of quoted items
-("a", "b" and "c"), text inside backticks, an abbreviation such as "e.g." inside an
+("a", "b" and "c", or single-quoted), text inside backticks, an abbreviation such as "e.g." inside an
 item, and a list around an inline tag that carries a title, alt, aria-label, or content
-attribute. The conjunction section checks and, but, or, nor, so, and yet only; it passes a
+attribute. The conjunction section checks and, but, or, nor, so, yet, and the common subordinators
+(since, because, although, though, unless, whereas, while, when, if, until); it passes a
 clause comma in a sentence that already holds a comma (an introductory phrase, an aside)
 as a list close; it flags a correct Oxford comma after an item longer than six words or
-between quoted items. Commas inside numbers (1,200) are masked first. Plural possessives
+between quoted items. Commas inside numbers (1,200) are masked before both sections run. Plural possessives
 (users' roles) end an item. Prints a final count line and exits 0: the reading is the check.
 """
 import html
@@ -29,7 +30,7 @@ ITEM = r"(?:[^,;\"'`<>|.:\n]|[.:](?!\s)|(?<=\w)'(?=\w))"
 PATTERN = re.compile(
     r"(?i)(" + ITEM + r"{1,120}),\s+(" + ITEM + r"{1,120}?)\s+(and/or|and|or|nor|&)\s+(?=(\S+(?:\s+\S+){0,2}))"
 )
-BLOCK = r"td|th|li|p|div|tr|h\d|ul|ol|table|section|header|footer|nav|figure|pre|dt|dd|caption|summary|button|blockquote|main|article|aside"
+BLOCK = r"td|th|li|p|div|tr|h\d|ul|ol|table|section|header|footer|nav|figure|pre|dt|dd|caption|summary|button|blockquote|main|article|aside|figcaption|label|text|tspan"
 ATTRS = re.compile(r"(?<![\w-])(?:title|alt|aria-label|content)\s*=\s*(?:\"([^\"]*)\"|'([^']*)')")
 
 
@@ -52,7 +53,10 @@ def text_of(raw):
     return re.sub(r"(?<=\d),(?=\d{3}\b)", "\u2009", text)  # mask digit-group commas
 
 
-CONJ = re.compile(r",\s+(and/or|and|or|but|so|nor|yet|&)(?=[\s,])", re.I)
+CONJ = re.compile(
+    r",\s+(and/or|and|or|but|so|nor|yet|&|since|because|although|though|unless|whereas|while|when|if|until)(?=[\s,\u2014])",
+    re.I,
+)
 
 hits = 0
 conj = 0
