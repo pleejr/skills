@@ -73,7 +73,7 @@ for path in sys.argv[1:]:
         shown = " ".join((match.group(0) + match.group(4)).split())
         print(f"{path}:{line}: …{shown[-100:]}")
     offset = 0
-    for segment in re.split(r'((?<=[.;:?!|])\s+|\n\s*\n|")', text):
+    for segment in re.split(r'((?<=[.;:?!|])[)\u201d\u2019]?\s+|\n\s*\n|")', text):
         for match in CONJ.finditer(segment):
             chunks = segment[:match.start()].split(",")
             if (len(chunks) >= 2 and len(chunks[-1].split()) <= 6 and match.group(1).lower() in ("and", "or", "nor", "and/or", "&")
