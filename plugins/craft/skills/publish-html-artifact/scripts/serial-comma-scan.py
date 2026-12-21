@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""List candidate lists missing the Oxford comma in an HTML page, or in plain text.
+"""List candidate comma faults in an HTML page or a plain-text file.
 
-Usage: serial-comma-scan.py FILE...   (an index.html, or a plain-text file holding the title and description)
+Usage: serial-comma-scan.py FILE...   (an index.html or a plain-text file holding the title and description)
+
+Two sections: lists of three or more missing the Oxford comma, then commas before a
+conjunction (and, or, but, so, nor, yet) that close no list.
 
 Reads each file whole, drops comments and <style>, turns block tags into a " | " break so
 table cells and paragraphs never fuse, keeps the text of title, alt, aria-label, and
@@ -20,7 +23,7 @@ import sys
 
 ITEM = r"(?:[^,;\"'`<>|.:\n]|[.:](?!\s)|(?<=\w)'(?=\w))"
 PATTERN = re.compile(
-    r"(" + ITEM + r"{1,120}),\s+(" + ITEM + r"{1,120}?)\s+(and/or|and|or|nor)\s+(?=(\S+(?:\s+\S+){0,2}))"
+    r"(?i)(" + ITEM + r"{1,120}),\s+(" + ITEM + r"{1,120}?)\s+(and/or|and|or|nor|&)\s+(?=(\S+(?:\s+\S+){0,2}))"
 )
 BLOCK = r"td|th|li|p|div|tr|h\d|ul|ol|table|section|header|footer|nav|figure|pre"
 ATTRS = re.compile(r"\b(?:title|alt|aria-label|content)\s*=\s*\"([^\"]*)\"")
@@ -44,7 +47,10 @@ def text_of(raw):
     return html.unescape(text).replace("\u00a0", " ")
 
 
+CONJ = re.compile(r",\s+(and|or|but|so|nor|yet)\s", re.I)
+
 hits = 0
+conj = 0
 for path in sys.argv[1:]:
     with open(path, encoding="utf-8") as handle:
         text = text_of(handle.read())
@@ -55,4 +61,15 @@ for path in sys.argv[1:]:
         line = text.count("\n", 0, match.start()) + 1
         shown = " ".join((match.group(0) + match.group(4)).split())
         print(f"{path}:{line}: …{shown[-100:]}")
-print(f"serial-comma-scan: {hits} candidate(s) to read")
+    offset = 0
+    for segment in re.split(r"((?<=[.;:?!|])\s+|\n\s*\n)", text):
+        for match in CONJ.finditer(segment):
+            chunks = segment[:match.start()].split(",")
+            if len(chunks) >= 2 and len(chunks[-1].split()) <= 6 and match.group(1).lower() in ("and", "or"):
+                continue  # closes a list: "a, b, and c"
+            conj += 1
+            line = text.count("\n", 0, offset + match.start()) + 1
+            shown = " ".join(segment[max(0, match.start() - 50):match.end() + 25].split())
+            print(f"{path}:{line}: conjunction comma: …{shown}")
+        offset += len(segment)
+print(f"serial-comma-scan: {hits} list candidate(s), {conj} conjunction comma(s) to read")
