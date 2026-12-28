@@ -1,7 +1,7 @@
 ---
 name: read-the-plan-before-the-apply
 description: This skill should be used before confirming any Terraform apply — to check what a plan actually changes by reading its resource ADDRESSES, and the before/after attributes of every update, against an expectation written down BEFORE the plan was opened. Produces a gate verdict — proceed, or stop and report the address that was not predicted. Use whenever an apply is about to be authorized, a plan returns more changes than expected, a change count needs explaining, or an "unrelated" resource appears in a diff. Triggers: "is this plan safe to apply", "should I apply this", "the plan has more changes than I expected", "what is this plan actually going to do", "why is that resource in the plan", "read the plan", "gate this apply", "check the blast radius of this plan", "confirm and apply", "is this a no-op", "the plan says 3 to change", "what does this destroy", "this policy document diff is unreadable". Distinct from a run-status check (which reads a run's STATUS and never opens the plan body — the wrong signal to authorize on) and from `scrutinize` (critiques a written plan document, not plan output). Distinct from `map-blast-radius` (consumers, before the change exists). NOT for sorting Terraform config (`safe-tfsort`), NOT for deciding whether a run has finished, and NOT for reviewing a pull-request diff — this reads what the provider says it will DO.
-version: 1.0.2
+version: 1.1.0
 summary: Gate a Terraform apply by diffing the plan's resource addresses — and each update's before/after attributes — against an expectation stated before the plan was opened. Any unexplained address is disqualifying.
 ---
 
@@ -32,15 +32,13 @@ Say it out loud to whoever authorizes the apply. An expectation held privately i
 
 Change counts are a summary of the thing you need, not the thing. Two plans with identical `+0 ~2 -0` counts can touch entirely different resources.
 
-**Run status is worse than useless here**, and this is the trap worth naming: a plan-only (speculative) run — every pull-request check plan — always settles `planned_and_finished`, whatever it contains. A speculative plan with 40 destroys is indistinguishable by status from one with zero changes. `planned_and_finished` means "0-change no-op" only on a **regular** run, which is what makes the misreading plausible.
+**Run status is worse than useless here**, and this is the trap worth naming: a pull-request plan reports success whenever planning worked, whatever the plan contains. A plan with 40 destroys carries the same green check as one with zero changes, and a check title such as `Plan: 0 to add, 8 to change, 0 to destroy.` is still only a count.
 
-Pull the structured plan and filter to real actions:
+Pull the structured plan and filter to real actions. Where the runner publishes the plan itself (Atlantis prints it in a pull-request comment or links to it from the check), read it there. A published plan may withhold values: an attribute named without its before and after is **unread**, not unchanged, and it stays unexplained until a plan that shows it is read. To get the full document, plan the same commit locally, without a lock and without applying:
 
 ```bash
-# Reach it by RUN id — a `run-…` URL is what CI hands you; both forms 307-redirect
-# to blob storage, so -L is required or the body is empty.
-curl -sL -H "Authorization: Bearer $TOK" \
-  "https://app.terraform.io/api/v2/runs/<RUN_ID>/plan/json-output" -o plan.json
+tofu plan -lock=false -out=tfplan          # or terraform; use the repository's own wrapper if it has one
+tofu show -json tfplan > plan.json         # holds every value in clear, secrets included: delete it after
 
 python3 -c '
 import json,sys
@@ -50,7 +48,7 @@ for rc in d.get("resource_changes",[]):
         print(rc["change"]["actions"], rc["address"])'
 ```
 
-Locally, `terraform show -json tfplan` produces the same document.
+A local plan proves what that commit does now. The plan that applies is the runner's own, so compare its counts and addresses with the local one, and read again after any new plan.
 
 ## 3. For every update, diff before against after
 
@@ -116,7 +114,7 @@ for rc in d["resource_changes"]:
 
 State that structural count in the verdict — "one structural difference, `groups.group:X` 4 → 5 members" is approvable; "211 diff lines" is not. If the document is HuJSON or otherwise not plain JSON, strip comments before parsing rather than falling back to the text diff.
 
-**Two things this buys beyond readability.** First, a genuine second change hidden among 200 reformatted lines is invisible to the eye and obvious to the walk. Second, when the run has `refresh: True`, `before` **is** the refreshed live document — so a walk returning only your intended change is also evidence that nothing was added outside the configuration. That matters because an apply of a whole-document resource **overwrites** anything console-added, silently. It is inference from a refreshed plan rather than a direct read, so say which it is; but it is often the only check available when the provider credential exists solely as a remote-workspace variable.
+**Two things this buys beyond readability.** First, a genuine second change hidden among 200 reformatted lines is invisible to the eye and obvious to the walk. Second, when the plan refreshed state (the default), `before` **is** the refreshed live document — so a walk returning only your intended change is also evidence that nothing was added outside the configuration. That matters because an apply of a whole-document resource **overwrites** anything console-added, silently. It is inference from a refreshed plan rather than a direct read, so say which it is; but it is often the only check available when the provider credential exists only inside the runner.
 
 ## 4. Triage every address you did not predict
 
@@ -148,7 +146,7 @@ Verdict:  proceed | stop — <the address that was not predicted>
 
 Then apply, or stop. Do not narrate a verdict of "mostly as expected".
 
-**Apply through the machine's allow-listed run-action wrapper, never a raw `curl` POST.** The `curl` above is a read; reusing it to confirm the run is the mutation that permission gates are written to catch, and they catch it in QA as readily as in prod. Look in the machine's wrapper directory (for example `~/.claude/bin/`) before the first apply attempt, not after a denial. If a raw `curl` apply was already refused, switching to the wrapper is the sanctioned path, not a workaround — the wrapper exists so that the raw call can stay gated.
+**Apply through the runner's own approval path**, such as an `atlantis apply` comment that names the plan just read, never a local `apply` and never a raw API call. The approval must bind to that plan: where the runner prints a command with a run ID, use that one, because a bare `atlantis apply` approves whatever plan is newest. Look for the path in the repository's README before the first apply attempt, not after a denial.
 
 ## 6. What this gate does not cover
 

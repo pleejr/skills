@@ -1,7 +1,7 @@
 ---
 name: map-blast-radius
 description: This skill should be used before changing something other things consume — a Terraform module, a shared GitHub Actions workflow, an upstream data producer — to enumerate the live consumers FIRST, while the change is still being designed. Sweeps the resource type the module CREATES rather than its source string (a copier reads as `defines>0 && calls==0`), counts root-module instantiations per environment rather than `module` blocks in source, asks what the new feature's ABSENCE renders as, and checks whether the consumers' pins float. Produces a consumer inventory with per-environment counts plus an explicit list of what the sweep could not see. Triggers: "who uses this module", "what will this break", "is this change backwards compatible", "it's additive so it's a no-op right", "before I release this module version", "who consumes this workflow", "how many call sites are there", "what is the blast radius of this change", "is it safe to add this field", "what reads this table", "can I pause this job", "will this reach prod". Distinct from `read-the-plan-before-the-apply`, which gates ONE workspace's plan after the change already exists — this runs before the change is written, across consumers. NOT for scoping a permission grant (`scope-a-grant-from-observed-use`), and NOT for confirming a released change went live (`verify-the-change-is-in-effect`).
-version: 1.0.0
+version: 1.1.0
 summary: Enumerate the live consumers of a shared thing before changing it — sweep the resource type rather than the module source, count root-module instantiations per environment, ask what the feature's absence renders as, and check whether the pin floats.
 ---
 
@@ -17,7 +17,7 @@ The inventory has to exist before the diff, because after the diff every questio
 
 Write down two things:
 
-- The **address consumers use** — `app.terraform.io/<ORG>/<MODULE>/aws`, `<org>/workflows-terraform-ci/.github/workflows/terraform.yml@main`, `<schema>.<table>`.
+- The **address consumers use** — `s3::https://<bucket>.s3.<region>.amazonaws.com/<module>/<version>.tar.gz`, `<org>/workflows-terraform-ci/.github/workflows/terraform.yml@main`, `<schema>.<table>`.
 - The **resource type or artifact it produces** — `aws_ecs_service`, `aws_iam_role_policy`, the Redshift tables the job loads.
 
 The second is the one that finds consumers the first cannot see.
@@ -30,7 +30,7 @@ A grep for the module source finds every repo that **calls** it and none that **
 # what actually defines the resource (finds callers AND copiers)
 git -C "$d" grep -l -E 'resource "aws_ecs_(service|task_definition)"' origin/main -- '*.tf'
 # what calls the module (callers only)
-git -C "$d" grep -l 'ecs-service/aws' origin/main -- '*.tf'
+git -C "$d" grep -l -E 'source *= *".*/ecs-service/' origin/main -- '*.tf'
 ```
 
 `defines>0 && calls==0` is the finding. On 2026-08-24 that sweep, run only in its `calls` form, missed `terraform-aws-module-scraper`, `infra-aws-tf-ww-qa/service_core_qa.tf` and `infra-aws-tf-ww-prod/aws_ecs.tf`.
@@ -50,9 +50,9 @@ Two hops:
 
 ```bash
 # hop 1 — who references the shared module
-git -C "$d" grep -l '<shared-module>/aws' origin/main -- '*.tf'
+git -C "$d" grep -l -E 'source *= *".*/<shared-module>/' origin/main -- '*.tf'
 # hop 2 — is that wrapper itself invoked, and from where
-git -C "$d" grep -n '<wrapper-module>/aws' origin/main -- '*.tf'
+git -C "$d" grep -n -E 'source *= *".*/<wrapper-module>/' origin/main -- '*.tf'
 ```
 
 Report **per environment**. Where a wrapper is invoked in qa and not in prod, that belongs in the row, not in a footnote — it is the difference between a fix that reaches production and one that does not.
@@ -89,11 +89,14 @@ The sibling shape is a new variable that splits two meanings one variable carrie
 
 ## 5. Check whether the pin floats
 
+A source URL that names one version (`.../<module>/v4.25.2.tar.gz`, `?ref=v4.25.2`) is an exact pin: nothing moves until a consumer edits it, so the release reaches no one by itself, and the inventory is the list of repos that need a bump. A registry `version` range, a branch ref, and a moving tag float.
+
 A floating pin turns a release into a fleet-wide change that arrives with no commit, no PR and no notification in any consuming repo — at whatever moment each consumer next runs.
 
 ```bash
-# consumer constraint shapes
-git -C "$d" grep -n 'version = "~> ' origin/main -- '*.tf'
+# registry constraint shapes, then URL sources that name no version
+git -C "$d" grep -n -E 'version *= *"(~>|>=|>)' origin/main -- '*.tf'
+git -C "$d" grep -n -E 'source *= *"(git|s3|https?)[:@]' origin/main -- '*.tf' | grep -vE 'v?[0-9]+\.[0-9]+\.[0-9]+'
 ```
 
 Enumerate consumers **by constraint shape**, transitively. Consumers frequently pin the wrapper exactly and float on the base — `~> 4.0`, `>= 4.5.2, < 5.0.0`, `>= 4.8.1, < 5.0.0` — and child versions resolve at `terraform init` on every run, so a base release moves resources in four workspaces with no diff anywhere. The same shape in CI is an action or workflow consumed `@main` or a tool resolving `latest`.
@@ -106,15 +109,15 @@ Settle "what will this constraint resolve to" with a probe rather than an argume
 mkdir /tmp/probe && cd /tmp/probe
 cat > main.tf <<'TF'
 module "probe" {
-  source  = "app.terraform.io/<ORG>/<MODULE>/aws"
+  source  = "<REGISTRY-HOST>/<ORG>/<MODULE>/aws"
   version = ">= 4.8.1, < 5.0.0"     # the constraint under test, copied verbatim
 }
 TF
-terraform get                        # modules only — no provider download, no backend init
+tofu get                             # or terraform get; modules only — no provider download, no backend init
 grep -r '<the attribute you changed>' .terraform/modules/probe/
 ```
 
-`terraform get` fetches and stops, so a config missing required variables still downloads the module. Read the resolved content directly; `modules.json` is not written when the run errors. One block per constraint shape answers the whole fleet.
+`tofu get` fetches and stops, so a config missing required variables still downloads the module. Read the resolved content directly; `modules.json` is not written when the run errors. One block per constraint shape answers the whole fleet.
 
 ## 6. Non-Terraform consumers: the producer case
 
