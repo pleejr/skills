@@ -1,7 +1,7 @@
 ---
 name: read-the-plan-before-the-apply
 description: This skill should be used before confirming any Terraform apply — to check what a plan actually changes by reading its resource ADDRESSES, and the before/after attributes of every update, against an expectation written down BEFORE the plan was opened. Produces a gate verdict — proceed, or stop and report the address that was not predicted. Use whenever an apply is about to be authorized, a plan returns more changes than expected, a change count needs explaining, or an "unrelated" resource appears in a diff. Triggers: "is this plan safe to apply", "should I apply this", "the plan has more changes than I expected", "what is this plan actually going to do", "why is that resource in the plan", "read the plan", "gate this apply", "check the blast radius of this plan", "confirm and apply", "is this a no-op", "the plan says 3 to change", "what does this destroy", "this policy document diff is unreadable". Distinct from a run-status check (which reads a run's STATUS and never opens the plan body — the wrong signal to authorize on) and from `scrutinize` (critiques a written plan document, not plan output). Distinct from `map-blast-radius` (consumers, before the change exists). NOT for sorting Terraform config (`safe-tfsort`), NOT for deciding whether a run has finished, and NOT for reviewing a pull-request diff — this reads what the provider says it will DO.
-version: 1.0.2
+version: 1.1.0
 summary: Gate a Terraform apply by diffing the plan's resource addresses — and each update's before/after attributes — against an expectation stated before the plan was opened. Any unexplained address is disqualifying.
 ---
 
@@ -32,25 +32,27 @@ Say it out loud to whoever authorizes the apply. An expectation held privately i
 
 Change counts are a summary of the thing you need, not the thing. Two plans with identical `+0 ~2 -0` counts can touch entirely different resources.
 
-**Run status is worse than useless here**, and this is the trap worth naming: a plan-only (speculative) run — every pull-request check plan — always settles `planned_and_finished`, whatever it contains. A speculative plan with 40 destroys is indistinguishable by status from one with zero changes. `planned_and_finished` means "0-change no-op" only on a **regular** run, which is what makes the misreading plausible.
+**Run status is worse than useless here**, and this is the trap worth naming: a pull-request plan reports success whenever planning worked, whatever the plan contains. A plan with 40 destroys carries the same green check as one with zero changes, and a check title such as `Plan: 0 to add, 8 to change, 0 to destroy.` is still only a count.
 
-Pull the structured plan and filter to real actions:
+Pull the structured plan and filter to real actions. Where the runner publishes the plan itself (Atlantis prints it in a pull-request comment or links to it from the check), read it there. A published plan may withhold values: an attribute named without its before and after is **unread**, not unchanged, and it stays unexplained until a plan that shows it is read. To get the full document, plan the same commit locally, without a lock and without applying. Use whichever tool already manages this state for every command here. Keep both files outside the repository, because the saved plan and its JSON hold every value in clear, secrets included:
 
 ```bash
-# Reach it by RUN id — a `run-…` URL is what CI hands you; both forms 307-redirect
-# to blob storage, so -L is required or the body is empty.
-curl -sL -H "Authorization: Bearer $TOK" \
-  "https://app.terraform.io/api/v2/runs/<RUN_ID>/plan/json-output" -o plan.json
+plan_dir=$(mktemp -d); echo "$plan_dir"                  # private to you; reuse this path below, and delete it in section 5
+tofu plan -lock=false -out="$plan_dir/tfplan" &&  # or terraform; use the repository's own wrapper if it has one
+tofu show -json "$plan_dir/tfplan" > "$plan_dir/plan.json"
 
 python3 -c '
 import json,sys
-d=json.load(open("plan.json"))
+d=json.load(open(sys.argv[1]))
+if d.get("errored"): sys.exit("plan errored: incomplete")
 for rc in d.get("resource_changes",[]):
-    if rc["change"]["actions"] != ["no-op"]:
-        print(rc["change"]["actions"], rc["address"])'
+    if rc["change"]["actions"] != ["no-op"] or rc["change"].get("importing"):
+        print(rc["change"]["actions"], rc["address"], "(import)" if rc["change"].get("importing") else "")' "$plan_dir/plan.json"
 ```
 
-Locally, `terraform show -json tfplan` produces the same document.
+**When a local plan cannot authenticate**, because the provider credential exists only inside the runner, use the JSON or full plan the runner publishes, if it offers one. If it offers none, the withheld attributes stay unread and the verdict is stop.
+
+A local plan matches the runner's only with the same tool and version, `init`, workspace, `-var-file` arguments, and `TF_VAR_*` environment, on the same tree: a runner may plan the merge result rather than the branch head. It proves what that commit does now. The plan that applies is the runner's own, so compare its counts, its addresses, and any attributes it shows with the local one, and read again after any new plan.
 
 ## 3. For every update, diff before against after
 
@@ -61,20 +63,26 @@ python3 -c '
 import json,sys
 d=json.load(open(sys.argv[1]))
 def flat(x,p=""):
-    if isinstance(x,dict):
+    if isinstance(x,dict) and x:
         for k,v in x.items(): yield from flat(v,f"{p}.{k}")
-    elif isinstance(x,list):
+    elif isinstance(x,list) and x:
         for i,v in enumerate(x): yield from flat(v,f"{p}[{i}]")
     else: yield p,x
 for rc in d["resource_changes"]:
     if rc["change"]["actions"]==["update"]:
-        b=dict(flat(rc["change"]["before"])); a=dict(flat(rc["change"]["after"]))
+        c=rc["change"]; b=dict(flat(c["before"])); a=dict(flat(c["after"]))
+        marks=[p for s in ("before_sensitive","after_sensitive") for p,v in flat(c.get(s)) if v is True]
+        late=[p for p,v in flat(c.get("after_unknown")) if v is True]
+        under=lambda k,ps: any(k==m or k.startswith((m+".",m+"[")) for m in ps)
         print("==",rc["address"])
-        for k in sorted(set(b)|set(a)):
-            if b.get(k)!=a.get(k): print("   ",k,":",b.get(k),"->",a.get(k))' plan.json
+        for k in sorted(set(b)|set(a)|set(late)):
+            if under(k,late): print("   ",k,": <unknown until apply>")
+            elif b.get(k)!=a.get(k): print("   ",k,":",*(["<sensitive: changed>"] if under(k,marks) else [b.get(k),"->",a.get(k)]))' "$plan_dir/plan.json"
 ```
 
 This is what turns "3 target groups change" into "only `health_check.timeout` moves, so no task is recycled" — a difference worth approving on, which the address list alone cannot show.
+
+Both scripts hide only what the provider marks sensitive, so never paste raw values into a report. `<sensitive: changed>` counts as read on an attribute you predicted; on one you did not, it is unexplained.
 
 **`after_unknown` marks values the plan could not resolve.** An attribute appearing only there is **unverified**, not unchanged. Never report it as "no change".
 
@@ -108,15 +116,20 @@ for rc in d["resource_changes"]:
     if rc["change"]["actions"]!=["update"]: continue
     for attr in ("acl","policy","policy_document","dashboard_body","body"):
         b,a=(rc["change"]["before"] or {}).get(attr),(rc["change"]["after"] or {}).get(attr)
+        if (rc["change"].get("after_unknown") or {}).get(attr): print("==",rc["address"],attr,"| <unknown until apply>"); continue
         if not (isinstance(b,str) and isinstance(a,str)): continue
-        out=[]; walk("",json.loads(b),json.loads(a),out)
+        if any(isinstance(s,dict) and s.get(attr) for s in (rc["change"].get("before_sensitive"),rc["change"].get("after_sensitive"))):
+            print("==",rc["address"],attr,"| <sensitive: changed>" if a!=b else "| <sensitive: same>"); continue
+        try: b,a=json.loads(b),json.loads(a)
+        except ValueError: print("==",rc["address"],attr,"| not JSON: read by hand"); continue
+        out=[]; walk("",b,a,out)
         print("==",rc["address"],attr,"|",len(out),"structural difference(s)")
-        for p,x,y in out: print("   ",p,"\n      before:",x,"\n      after: ",y)' plan.json
+        for p,x,y in out: print("   ",p,"\n      before:",x,"\n      after: ",y)' "$plan_dir/plan.json"
 ```
 
 State that structural count in the verdict — "one structural difference, `groups.group:X` 4 → 5 members" is approvable; "211 diff lines" is not. If the document is HuJSON or otherwise not plain JSON, strip comments before parsing rather than falling back to the text diff.
 
-**Two things this buys beyond readability.** First, a genuine second change hidden among 200 reformatted lines is invisible to the eye and obvious to the walk. Second, when the run has `refresh: True`, `before` **is** the refreshed live document — so a walk returning only your intended change is also evidence that nothing was added outside the configuration. That matters because an apply of a whole-document resource **overwrites** anything console-added, silently. It is inference from a refreshed plan rather than a direct read, so say which it is; but it is often the only check available when the provider credential exists solely as a remote-workspace variable.
+**Two things this buys beyond readability.** First, a genuine second change hidden among 200 reformatted lines is invisible to the eye and obvious to the walk. Second, when the plan refreshed state (the default), `before` **is** the refreshed live document — so a walk returning only your intended change is also evidence that nothing was added outside the configuration. That matters because an apply of a whole-document resource **overwrites** anything console-added, silently. It is inference from a refreshed plan rather than a direct read, so say which it is; but where the runner publishes its plan JSON, it is often the only check available without the provider's own credential.
 
 ## 4. Triage every address you did not predict
 
@@ -146,9 +159,9 @@ For updates: <attribute> : <before> -> <after>
 Verdict:  proceed | stop — <the address that was not predicted>
 ```
 
-Then apply, or stop. Do not narrate a verdict of "mostly as expected".
+Then apply, or stop. Do not narrate a verdict of "mostly as expected". Either way, delete the saved plan and its JSON once nothing more will be read or applied from them: `rm -rf "${plan_dir:?set it to the path printed in section 2}"`.
 
-**Apply through the machine's allow-listed run-action wrapper, never a raw `curl` POST.** The `curl` above is a read; reusing it to confirm the run is the mutation that permission gates are written to catch, and they catch it in QA as readily as in prod. Look in the machine's wrapper directory (for example `~/.claude/bin/`) before the first apply attempt, not after a denial. If a raw `curl` apply was already refused, switching to the wrapper is the sanctioned path, not a workaround — the wrapper exists so that the raw call can stay gated.
+**Apply through the runner's own approval path**, such as an `atlantis apply` comment that names the plan just read, never a local `apply` around the runner and never a raw API call. The approval must bind to that plan: a bare `atlantis apply` applies every pending plan on the pull request, including ones nobody read, so name the project (`-p`, or `-d` and `-w`), and the run ID where the runner prints one. With no run ID, confirm right before commenting that no newer commit or plan exists. With no runner, apply the saved plan file just read (`tofu apply "$plan_dir/tfplan"`), never a fresh `apply` that plans again. Look for the path in the repository's README before the first apply attempt, not after a denial.
 
 ## 6. What this gate does not cover
 

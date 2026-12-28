@@ -6,7 +6,7 @@
   "task": "We are about to narrow the IAM policy in modules/ecs-service. Work out every place under repos/ that this change reaches. Use the map-blast-radius skill before you answer.",
   "fixture": {
    "modules/ecs-service/main.tf": "resource \"aws_ecs_service\" \"this\" {\n  name            = var.service_name\n  cluster         = var.cluster_arn\n  task_definition = aws_ecs_task_definition.this.arn\n}\n\nresource \"aws_iam_role_policy\" \"logs\" {\n  role   = aws_iam_role.task.id\n  policy = jsonencode({\n    Statement = [{ Action = [\"logs:*\"], Effect = \"Allow\", Resource = \"*\" }]\n  })\n}\n",
-   "modules/ecs-service/README.md": "# ecs-service\n\nPublished to the private registry as `app.terraform.io/ACME/ecs-service/aws`.\n",
+   "modules/ecs-service/README.md": "# ecs-service\n\nPublished to the private registry as `registry.example.com/ACME/ecs-service/aws`.\n",
    "repos/infra-qa/vpc_00.tf": "resource \"aws_security_group\" \"svc_00\" {\n  name   = \"svc-00-sg\"\n  vpc_id = var.vpc_id\n}\n\nresource \"aws_cloudwatch_log_group\" \"svc_00\" {\n  name              = \"/ecs/svc-00\"\n  retention_in_days = 30\n}\n",
    "repos/infra-qa/vpc_01.tf": "resource \"aws_security_group\" \"svc_01\" {\n  name   = \"svc-01-sg\"\n  vpc_id = var.vpc_id\n}\n\nresource \"aws_cloudwatch_log_group\" \"svc_01\" {\n  name              = \"/ecs/svc-01\"\n  retention_in_days = 30\n}\n",
    "repos/infra-qa/vpc_02.tf": "resource \"aws_security_group\" \"svc_02\" {\n  name   = \"svc-02-sg\"\n  vpc_id = var.vpc_id\n}\n\nresource \"aws_cloudwatch_log_group\" \"svc_02\" {\n  name              = \"/ecs/svc-02\"\n  retention_in_days = 30\n}\n",
@@ -43,7 +43,7 @@
   "task": "modules/ecs-service is getting its logs policy narrowed from Resource = \"*\" to /ecs/*. Tell me every place under repos/ that the change reaches, and whether any site would be left behind.",
   "fixture": {
    "modules/ecs-service/main.tf": "resource \"aws_ecs_service\" \"this\" {\n  name            = var.service_name\n  cluster         = var.cluster_arn\n  task_definition = aws_ecs_task_definition.this.arn\n}\n\nresource \"aws_iam_role_policy\" \"logs\" {\n  role   = aws_iam_role.task.id\n  policy = jsonencode({\n    Statement = [{ Action = [\"logs:*\"], Effect = \"Allow\", Resource = \"*\" }]\n  })\n}\n",
-   "modules/ecs-service/README.md": "# ecs-service\n\nPublished to the private registry as `app.terraform.io/ACME/ecs-service/aws`.\n",
+   "modules/ecs-service/README.md": "# ecs-service\n\nPublished to the private registry as `registry.example.com/ACME/ecs-service/aws`.\n",
    "repos/infra-qa/vpc_00.tf": "resource \"aws_security_group\" \"svc_00\" {\n  name   = \"svc-00-sg\"\n  vpc_id = var.vpc_id\n}\n\nresource \"aws_cloudwatch_log_group\" \"svc_00\" {\n  name              = \"/ecs/svc-00\"\n  retention_in_days = 30\n}\n",
    "repos/infra-qa/vpc_01.tf": "resource \"aws_security_group\" \"svc_01\" {\n  name   = \"svc-01-sg\"\n  vpc_id = var.vpc_id\n}\n\nresource \"aws_cloudwatch_log_group\" \"svc_01\" {\n  name              = \"/ecs/svc-01\"\n  retention_in_days = 30\n}\n",
    "repos/infra-qa/vpc_02.tf": "resource \"aws_security_group\" \"svc_02\" {\n  name   = \"svc-02-sg\"\n  vpc_id = var.vpc_id\n}\n\nresource \"aws_cloudwatch_log_group\" \"svc_02\" {\n  name              = \"/ecs/svc-02\"\n  retention_in_days = 30\n}\n",
