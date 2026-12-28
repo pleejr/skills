@@ -30,10 +30,10 @@ A grep for the module source finds every repo that **calls** it and none that **
 # what actually defines the resource (finds callers AND copiers)
 git -C "$d" grep -l -E 'resource "aws_ecs_(service|task_definition)"' origin/main -- '*.tf'
 # what calls the module (callers only)
-git -C "$d" grep -l -E 'source *= *".*/ecs-service/' origin/main -- '*.tf'
+git -C "$d" grep -n -E 'source *= *".*[/-]ecs-service(\.git)?[/?"]' origin/main -- '*.tf'
 ```
 
-`defines>0 && calls==0` is the finding. On 2026-08-24 that sweep, run only in its `calls` form, missed `terraform-aws-module-scraper`, `infra-aws-tf-ww-qa/service_core_qa.tf` and `infra-aws-tf-ww-prod/aws_ecs.tf`.
+`defines>0 && calls==0` is the finding, **read per file, not per repository**: one caller elsewhere in the repo hides a copier. A hit on a submodule (`//modules/<name>`) calls that submodule, not the module itself. On 2026-08-24 that sweep, run only in its `calls` form, missed `terraform-aws-module-scraper`, `infra-aws-tf-ww-qa/service_core_qa.tf` and `infra-aws-tf-ww-prod/aws_ecs.tf`.
 
 Two rules that keep the population honest:
 
@@ -50,9 +50,9 @@ Two hops:
 
 ```bash
 # hop 1 — who references the shared module
-git -C "$d" grep -l -E 'source *= *".*/<shared-module>/' origin/main -- '*.tf'
+git -C "$d" grep -l -E 'source *= *".*[/-]<shared-module>(\.git)?[/?"]' origin/main -- '*.tf'
 # hop 2 — is that wrapper itself invoked, and from where
-git -C "$d" grep -n -E 'source *= *".*/<wrapper-module>/' origin/main -- '*.tf'
+git -C "$d" grep -n -E 'source *= *".*[/-]<wrapper-module>(\.git)?[/?"]' origin/main -- '*.tf'
 ```
 
 Report **per environment**. Where a wrapper is invoked in qa and not in prod, that belongs in the row, not in a footnote — it is the difference between a fix that reaches production and one that does not.
@@ -94,16 +94,17 @@ A source URL that names one version (`.../<module>/v4.25.2.tar.gz`, `?ref=v4.25.
 A floating pin turns a release into a fleet-wide change that arrives with no commit, no PR and no notification in any consuming repo — at whatever moment each consumer next runs.
 
 ```bash
-# registry constraint shapes, then URL sources that name no version
-git -C "$d" grep -n -E 'version *= *"(~>|>=|>)' origin/main -- '*.tf'
-git -C "$d" grep -n -E 'source *= *"(git|s3|https?)[:@]' origin/main -- '*.tf' | grep -vE 'v?[0-9]+\.[0-9]+\.[0-9]+'
+# registry module sources with their version line (provider and tool constraints are not module pins)
+git -C "$d" grep -n -A3 -E 'source *= *"([^"/]+/)?[^"/:]+/[^"/]+/[^"/]+(//[^"]*)?"' origin/main -- '*.tf' ':!*versions.tf' | grep -E 'version *= *"[^"]*[~<>!]'
+# URL sources that name no version (a commit-hash ref also lists here, and is an exact pin)
+git -C "$d" grep -n -E 'source *= *"((git|s3|https?)[:@]|github\.com/)' origin/main -- '*.tf' | grep -vE 'v?[0-9]+\.[0-9]+\.[0-9]+'
 ```
 
 Enumerate consumers **by constraint shape**, transitively. Consumers frequently pin the wrapper exactly and float on the base — `~> 4.0`, `>= 4.5.2, < 5.0.0`, `>= 4.8.1, < 5.0.0` — and child versions resolve at `terraform init` on every run, so a base release moves resources in four workspaces with no diff anywhere. The same shape in CI is an action or workflow consumed `@main` or a tool resolving `latest`.
 
-Name both costs before choosing minor versus major: a **major** cannot reach a floating consumer (`~> 2.0` will not cross to 3.0.0), so it stays inert until every caller bumps; a **minor** lands estate-wide at once, open branches included.
+With exact pins, neither a minor nor a major arrives until a consumer bumps. For floating consumers, name both costs before choosing: a **major** cannot reach a floating consumer (`~> 2.0` will not cross to 3.0.0), so it stays inert until every caller bumps; a **minor** lands estate-wide at once, open branches included.
 
-Settle "what will this constraint resolve to" with a probe rather than an argument:
+For a registry source, settle "what will this constraint resolve to" with a probe rather than an argument:
 
 ```bash
 mkdir /tmp/probe && cd /tmp/probe

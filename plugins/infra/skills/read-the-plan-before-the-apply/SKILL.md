@@ -34,19 +34,22 @@ Change counts are a summary of the thing you need, not the thing. Two plans with
 
 **Run status is worse than useless here**, and this is the trap worth naming: a pull-request plan reports success whenever planning worked, whatever the plan contains. A plan with 40 destroys carries the same green check as one with zero changes, and a check title such as `Plan: 0 to add, 8 to change, 0 to destroy.` is still only a count.
 
-Pull the structured plan and filter to real actions. Where the runner publishes the plan itself (Atlantis prints it in a pull-request comment or links to it from the check), read it there. A published plan may withhold values: an attribute named without its before and after is **unread**, not unchanged, and it stays unexplained until a plan that shows it is read. To get the full document, plan the same commit locally, without a lock and without applying:
+Pull the structured plan and filter to real actions. Where the runner publishes the plan itself (Atlantis prints it in a pull-request comment or links to it from the check), read it there. A published plan may withhold values: an attribute named without its before and after is **unread**, not unchanged, and it stays unexplained until a plan that shows it is read. To get the full document, plan the same commit locally, without a lock and without applying. Keep both files outside the repository, because the saved plan and its JSON hold every value in clear, secrets included:
 
 ```bash
-tofu plan -lock=false -out=tfplan          # or terraform; use the repository's own wrapper if it has one
-tofu show -json tfplan > plan.json         # holds every value in clear, secrets included: delete it after
+d=$(mktemp -d); echo "$d"                  # private to you; reuse this path below, and delete it in section 5
+tofu plan -lock=false -out="$d/tfplan"     # or terraform; use the repository's own wrapper if it has one
+tofu show -json "$d/tfplan" > "$d/plan.json"
 
 python3 -c '
 import json,sys
-d=json.load(open("plan.json"))
+d=json.load(open(sys.argv[1]))
 for rc in d.get("resource_changes",[]):
     if rc["change"]["actions"] != ["no-op"]:
-        print(rc["change"]["actions"], rc["address"])'
+        print(rc["change"]["actions"], rc["address"])' "$d/plan.json"
 ```
+
+**When a local plan cannot authenticate**, because the provider credential exists only inside the runner, use the JSON or full plan the runner publishes, if it offers one. If it offers none, the withheld attributes stay unread and the verdict is stop.
 
 A local plan proves what that commit does now. The plan that applies is the runner's own, so compare its counts and addresses with the local one, and read again after any new plan.
 
@@ -69,7 +72,7 @@ for rc in d["resource_changes"]:
         b=dict(flat(rc["change"]["before"])); a=dict(flat(rc["change"]["after"]))
         print("==",rc["address"])
         for k in sorted(set(b)|set(a)):
-            if b.get(k)!=a.get(k): print("   ",k,":",b.get(k),"->",a.get(k))' plan.json
+            if b.get(k)!=a.get(k): print("   ",k,":",b.get(k),"->",a.get(k))' "$d/plan.json"
 ```
 
 This is what turns "3 target groups change" into "only `health_check.timeout` moves, so no task is recycled" — a difference worth approving on, which the address list alone cannot show.
@@ -109,12 +112,12 @@ for rc in d["resource_changes"]:
         if not (isinstance(b,str) and isinstance(a,str)): continue
         out=[]; walk("",json.loads(b),json.loads(a),out)
         print("==",rc["address"],attr,"|",len(out),"structural difference(s)")
-        for p,x,y in out: print("   ",p,"\n      before:",x,"\n      after: ",y)' plan.json
+        for p,x,y in out: print("   ",p,"\n      before:",x,"\n      after: ",y)' "$d/plan.json"
 ```
 
 State that structural count in the verdict — "one structural difference, `groups.group:X` 4 → 5 members" is approvable; "211 diff lines" is not. If the document is HuJSON or otherwise not plain JSON, strip comments before parsing rather than falling back to the text diff.
 
-**Two things this buys beyond readability.** First, a genuine second change hidden among 200 reformatted lines is invisible to the eye and obvious to the walk. Second, when the plan refreshed state (the default), `before` **is** the refreshed live document — so a walk returning only your intended change is also evidence that nothing was added outside the configuration. That matters because an apply of a whole-document resource **overwrites** anything console-added, silently. It is inference from a refreshed plan rather than a direct read, so say which it is; but it is often the only check available when the provider credential exists only inside the runner.
+**Two things this buys beyond readability.** First, a genuine second change hidden among 200 reformatted lines is invisible to the eye and obvious to the walk. Second, when the plan refreshed state (the default), `before` **is** the refreshed live document — so a walk returning only your intended change is also evidence that nothing was added outside the configuration. That matters because an apply of a whole-document resource **overwrites** anything console-added, silently. It is inference from a refreshed plan rather than a direct read, so say which it is; but where the runner publishes its plan JSON, it is often the only check available without the provider's own credential.
 
 ## 4. Triage every address you did not predict
 
@@ -144,9 +147,9 @@ For updates: <attribute> : <before> -> <after>
 Verdict:  proceed | stop — <the address that was not predicted>
 ```
 
-Then apply, or stop. Do not narrate a verdict of "mostly as expected".
+Then apply, or stop. Do not narrate a verdict of "mostly as expected". Either way, delete the saved plan and its JSON once nothing more will be read or applied from them: `rm -rf "$d"`.
 
-**Apply through the runner's own approval path**, such as an `atlantis apply` comment that names the plan just read, never a local `apply` and never a raw API call. The approval must bind to that plan: where the runner prints a command with a run ID, use that one, because a bare `atlantis apply` approves whatever plan is newest. Look for the path in the repository's README before the first apply attempt, not after a denial.
+**Apply through the runner's own approval path**, such as an `atlantis apply` comment that names the plan just read, never a local `apply` around the runner and never a raw API call. The approval must bind to that plan: a bare `atlantis apply` applies every pending plan on the pull request, including ones nobody read, so name the project (`-p`, or `-d` and `-w`), and the run ID where the runner prints one. With no runner, apply the saved plan file just read (`tofu apply "$d/tfplan"`), never a fresh `apply` that plans again. Look for the path in the repository's README before the first apply attempt, not after a denial.
 
 ## 6. What this gate does not cover
 
