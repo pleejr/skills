@@ -100,17 +100,16 @@ git -C "$d" grep -n -A3 -E 'source *= *"([^"/]+/)?[^"/:]+/[^"/]+/[^"/]+(//[^"]*)
 git -C "$d" grep -n -E 'source *= *"((git|s3|https?)[:@]|github\.com/)' origin/main -- '*.tf' '*.tofu' | grep -vE 'v?[0-9]+\.[0-9]+\.[0-9]+'
 ```
 
-Both outputs are a lower bound: they miss a `version` line above its `source`, other hosts and schemes, and a branch named like a version, and the first still lists provider constraints kept outside `versions.tf`.
+Both outputs are a lower bound: they miss a registry source with no `version` line (which floats across majors), a `version` line above its `source`, other hosts and schemes, and a branch named like a version, and the first still lists provider constraints kept outside `versions.tf`.
 
 Enumerate consumers **by constraint shape**, transitively. Consumers frequently pin the wrapper exactly and float on the base — `~> 4.0`, `>= 4.5.2, < 5.0.0`, `>= 4.8.1, < 5.0.0` — and child versions resolve at `terraform init` on every run, so a base release moves resources in four workspaces with no diff anywhere. The same shape in CI is an action or workflow consumed `@main` or a tool resolving `latest`.
 
-With exact pins, neither a minor nor a major arrives until a consumer bumps. For floating consumers, name both costs before choosing: a **major** cannot reach a floating consumer (`~> 2.0` will not cross to 3.0.0), so it stays inert until every caller bumps; a **minor** lands estate-wide at once, open branches included.
+With exact pins, neither a minor nor a major arrives until a consumer bumps. For floating consumers, name both costs before choosing: a **major** cannot reach a range with an upper bound (`~> 2.0` will not cross to 3.0.0), so it stays inert there until the caller bumps, but a branch ref, a bare `>=`, or a registry source with no `version` takes it at the next init; a **minor** lands estate-wide at once, open branches included.
 
 For a registry source, settle "what will this constraint resolve to" with a probe rather than an argument:
 
 ```bash
-mkdir /tmp/probe && cd /tmp/probe
-cat > main.tf <<'TF'
+p=$(mktemp -d) && cd "$p" && cat > main.tf <<'TF'
 module "probe" {
   source  = "<REGISTRY-HOST>/<ORG>/<MODULE>/aws"
   version = ">= 4.8.1, < 5.0.0"     # the constraint under test, copied verbatim

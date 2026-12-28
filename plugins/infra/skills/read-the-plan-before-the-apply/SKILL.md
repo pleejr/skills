@@ -38,12 +38,13 @@ Pull the structured plan and filter to real actions. Where the runner publishes 
 
 ```bash
 d=$(mktemp -d); echo "$d"                  # private to you; reuse this path below, and delete it in section 5
-tofu plan -lock=false -out="$d/tfplan"     # or terraform; use the repository's own wrapper if it has one
+tofu plan -lock=false -out="$d/tfplan" &&  # or terraform; use the repository's own wrapper if it has one
 tofu show -json "$d/tfplan" > "$d/plan.json"
 
 python3 -c '
 import json,sys
 d=json.load(open(sys.argv[1]))
+if d.get("errored"): sys.exit("plan errored: incomplete")
 for rc in d.get("resource_changes",[]):
     if rc["change"]["actions"] != ["no-op"]:
         print(rc["change"]["actions"], rc["address"])' "$d/plan.json"
@@ -71,15 +72,17 @@ for rc in d["resource_changes"]:
     if rc["change"]["actions"]==["update"]:
         c=rc["change"]; b=dict(flat(c["before"])); a=dict(flat(c["after"]))
         marks=[p for s in ("before_sensitive","after_sensitive") for p,v in flat(c.get(s)) if v is True]
-        hide=lambda k: any(k==m or k.startswith((m+".",m+"[")) for m in marks)
+        late=[p for p,v in flat(c.get("after_unknown")) if v is True]
+        under=lambda k,ps: any(k==m or k.startswith((m+".",m+"[")) for m in ps)
         print("==",rc["address"])
-        for k in sorted(set(b)|set(a)):
-            if b.get(k)!=a.get(k): print("   ",k,":",*(["<sensitive: changed>"] if hide(k) else [b.get(k),"->",a.get(k)]))' "$d/plan.json"
+        for k in sorted(set(b)|set(a)|set(late)):
+            if under(k,late): print("   ",k,": <unknown until apply>")
+            elif b.get(k)!=a.get(k): print("   ",k,":",*(["<sensitive: changed>"] if under(k,marks) else [b.get(k),"->",a.get(k)]))' "$d/plan.json"
 ```
 
 This is what turns "3 target groups change" into "only `health_check.timeout` moves, so no task is recycled" — a difference worth approving on, which the address list alone cannot show.
 
-Both scripts hide only what the provider marks sensitive, so never paste raw values into a report.
+Both scripts hide only what the provider marks sensitive, so never paste raw values into a report. `<sensitive: changed>` counts as read on an attribute you predicted; on one you did not, it is unexplained.
 
 **`after_unknown` marks values the plan could not resolve.** An attribute appearing only there is **unverified**, not unchanged. Never report it as "no change".
 
@@ -113,10 +116,13 @@ for rc in d["resource_changes"]:
     if rc["change"]["actions"]!=["update"]: continue
     for attr in ("acl","policy","policy_document","dashboard_body","body"):
         b,a=(rc["change"]["before"] or {}).get(attr),(rc["change"]["after"] or {}).get(attr)
+        if (rc["change"].get("after_unknown") or {}).get(attr): print("==",rc["address"],attr,"| <unknown until apply>"); continue
         if not (isinstance(b,str) and isinstance(a,str)): continue
         if any(isinstance(s,dict) and s.get(attr) for s in (rc["change"].get("before_sensitive"),rc["change"].get("after_sensitive"))):
             print("==",rc["address"],attr,"| <sensitive: changed>" if a!=b else "| <sensitive: same>"); continue
-        out=[]; walk("",json.loads(b),json.loads(a),out)
+        try: b,a=json.loads(b),json.loads(a)
+        except ValueError: print("==",rc["address"],attr,"| not JSON: read by hand"); continue
+        out=[]; walk("",b,a,out)
         print("==",rc["address"],attr,"|",len(out),"structural difference(s)")
         for p,x,y in out: print("   ",p,"\n      before:",x,"\n      after: ",y)' "$d/plan.json"
 ```
