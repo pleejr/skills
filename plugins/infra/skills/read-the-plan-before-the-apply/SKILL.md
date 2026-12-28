@@ -51,7 +51,7 @@ for rc in d.get("resource_changes",[]):
 
 **When a local plan cannot authenticate**, because the provider credential exists only inside the runner, use the JSON or full plan the runner publishes, if it offers one. If it offers none, the withheld attributes stay unread and the verdict is stop.
 
-A local plan proves what that commit does now. The plan that applies is the runner's own, so compare its counts and addresses with the local one, and read again after any new plan.
+A local plan matches the runner's only with the same `init`, workspace, and `-var-file` arguments, on the same tree: a runner may plan the merge result rather than the branch head. It proves what that commit does now. The plan that applies is the runner's own, so compare its counts and addresses with the local one, and read again after any new plan.
 
 ## 3. For every update, diff before against after
 
@@ -69,13 +69,17 @@ def flat(x,p=""):
     else: yield p,x
 for rc in d["resource_changes"]:
     if rc["change"]["actions"]==["update"]:
-        b=dict(flat(rc["change"]["before"])); a=dict(flat(rc["change"]["after"]))
+        c=rc["change"]; b=dict(flat(c["before"])); a=dict(flat(c["after"]))
+        marks=[p for s in ("before_sensitive","after_sensitive") for p,v in flat(c.get(s)) if v is True]
+        hide=lambda k: any(k==m or k.startswith((m+".",m+"[")) for m in marks)
         print("==",rc["address"])
         for k in sorted(set(b)|set(a)):
-            if b.get(k)!=a.get(k): print("   ",k,":",b.get(k),"->",a.get(k))' "$d/plan.json"
+            if b.get(k)!=a.get(k): print("   ",k,":",*(["<sensitive: changed>"] if hide(k) else [b.get(k),"->",a.get(k)]))' "$d/plan.json"
 ```
 
 This is what turns "3 target groups change" into "only `health_check.timeout` moves, so no task is recycled" — a difference worth approving on, which the address list alone cannot show.
+
+Both scripts hide only what the provider marks sensitive, so never paste raw values into a report.
 
 **`after_unknown` marks values the plan could not resolve.** An attribute appearing only there is **unverified**, not unchanged. Never report it as "no change".
 
@@ -110,6 +114,8 @@ for rc in d["resource_changes"]:
     for attr in ("acl","policy","policy_document","dashboard_body","body"):
         b,a=(rc["change"]["before"] or {}).get(attr),(rc["change"]["after"] or {}).get(attr)
         if not (isinstance(b,str) and isinstance(a,str)): continue
+        if any(isinstance(s,dict) and s.get(attr) for s in (rc["change"].get("before_sensitive"),rc["change"].get("after_sensitive"))):
+            print("==",rc["address"],attr,"| <sensitive: changed>" if a!=b else "| <sensitive: same>"); continue
         out=[]; walk("",json.loads(b),json.loads(a),out)
         print("==",rc["address"],attr,"|",len(out),"structural difference(s)")
         for p,x,y in out: print("   ",p,"\n      before:",x,"\n      after: ",y)' "$d/plan.json"
@@ -147,9 +153,9 @@ For updates: <attribute> : <before> -> <after>
 Verdict:  proceed | stop — <the address that was not predicted>
 ```
 
-Then apply, or stop. Do not narrate a verdict of "mostly as expected". Either way, delete the saved plan and its JSON once nothing more will be read or applied from them: `rm -rf "$d"`.
+Then apply, or stop. Do not narrate a verdict of "mostly as expected". Either way, delete the saved plan and its JSON once nothing more will be read or applied from them: `rm -rf "${d:?set d to the path printed in section 2}"`.
 
-**Apply through the runner's own approval path**, such as an `atlantis apply` comment that names the plan just read, never a local `apply` around the runner and never a raw API call. The approval must bind to that plan: a bare `atlantis apply` applies every pending plan on the pull request, including ones nobody read, so name the project (`-p`, or `-d` and `-w`), and the run ID where the runner prints one. With no runner, apply the saved plan file just read (`tofu apply "$d/tfplan"`), never a fresh `apply` that plans again. Look for the path in the repository's README before the first apply attempt, not after a denial.
+**Apply through the runner's own approval path**, such as an `atlantis apply` comment that names the plan just read, never a local `apply` around the runner and never a raw API call. The approval must bind to that plan: a bare `atlantis apply` applies every pending plan on the pull request, including ones nobody read, so name the project (`-p`, or `-d` and `-w`), and the run ID where the runner prints one. With no run ID, confirm right before commenting that no newer commit or plan exists. With no runner, apply the saved plan file just read (`tofu apply "$d/tfplan"`), never a fresh `apply` that plans again. Look for the path in the repository's README before the first apply attempt, not after a denial.
 
 ## 6. What this gate does not cover
 
