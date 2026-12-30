@@ -254,6 +254,10 @@ def main():
                     # Unversioned: installed as a marketplace commit. Outdated only when the
                     # plugin's own files changed since — a commit elsewhere changes nothing it runs.
                     sha = str(rec.get("gitCommitSha") or inst)
+                    # The recorded commit can name nothing (first 12 digits right, tail padded);
+                    # the short commit Claude Code installed under still resolves.
+                    if inst and git("-C", repo, "cat-file", "-e", f"{sha}^{{commit}}") is None:
+                        sha = inst
                     same = latest.startswith(sha) or (
                         git("-C", repo, "cat-file", "-e", f"{sha}^{{commit}}") is not None
                         and git("-C", repo, "diff", "--quiet", sha, latest, "--", path) is not None)

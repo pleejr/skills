@@ -116,6 +116,29 @@ echo y > "$M/plugins/other/g"; S2="$(commit "$M" other-only)"; publish "$M"
 out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
 if ! printf '%s' "$out" | grep -q 'unv@mk'; then ck 0 "a commit elsewhere in the marketplace does not flag an unversioned plugin"; else ck 1 "flagged on an unrelated commit: $out"; fi
 
+# 3b — a recorded gitCommitSha that names no commit: right first 12 digits, padded tail. The
+# short commit in `version` still answers. Found live: github@claude-plugins-official read
+# "outdated" from a commit to the same commit, and its update command changed nothing.
+PAD() { printf '%s00000000%s' "${1:0:12}" "${1:20}"; }
+unv_rec() { python3 - "$G/plugins/installed_plugins.json" "$1" "$2" <<'PY'
+import json, sys
+p, ver, sha = sys.argv[1:]
+d = json.load(open(p)); d["plugins"]["unv@mk"][0].update(version=ver, gitCommitSha=sha)
+json.dump(d, open(p, "w"))
+PY
+}
+unv_rec "${S2:0:12}" "$(PAD "$S2")"
+out="$(run | msg)"
+if printf '%s' "$out" | grep -q 'plugins: [0-9]* ' && ! printf '%s' "$out" | grep -q 'unv@mk'; then ck 0 "an unknown recorded commit falls back to the installed short commit"; else ck 1 "flagged against itself: $out"; fi
+unv_rec "${S1:0:12}" "$(PAD "$S1")"
+out="$(run | msg)"
+if printf '%s' "$out" | grep -q 'plugins: [0-9]* ' && ! printf '%s' "$out" | grep -q 'unv@mk'; then ck 0 "the fallback still ignores a commit elsewhere in the marketplace"; else ck 1 "fallback flagged an unrelated commit: $out"; fi
+# CONTROL: the fallback must not hide a real change to the plugin's own files.
+unv_rec "${S0:0:12}" "$(PAD "$S0")"
+out="$(run | msg)"
+if printf '%s' "$out" | grep -q "unv@mk ${S0:0:12} → ${S2:0:12}"; then ck 0 "CONTROL: an older plugin with an unknown recorded commit is still named"; else ck 1 "fallback hid a change: $out"; fi
+installed 1.1.0 "$S1" 2.1.0 "$D0"
+
 # 4 — SELF-CLEARING and OFFLINE. Remotes gone; installed moves to latest; answered from the cache.
 mv "$GH" "$GH.off"
 out="$(run | msg)"
