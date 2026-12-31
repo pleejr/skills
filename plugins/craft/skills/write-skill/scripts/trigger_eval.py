@@ -54,21 +54,44 @@ MID_TASK_TOOLS = ["Bash", "Grep", "Glob", "Read", "Skill"]
 # as "release this to production" would be carried out.
 PROMPT_TOOLS = ["Read", "Glob", "Grep", "Skill"]
 
+# Mid-task sessions do work in their fixture, so they also get to change files in it.
+# --allowedTools only pre-approves; --tools is what keeps every other tool out.
+MID_TASK_OFFERED = MID_TASK_TOOLS + ["Edit", "Write"]
+
+CHILDREN = set()   # running sessions, so a killed run can stop them too
+STOPPING = False
+
+
+def start_session(args, **kw):
+    """Start `claude` in its own process group, unless the run is being killed."""
+    if STOPPING:
+        raise SystemExit("trigger_eval: stopping")
+    p = subprocess.Popen(["claude", "-p", *args], stdin=subprocess.DEVNULL, start_new_session=True, **kw)
+    CHILDREN.add(p)
+    return p
+
+
+def stop_session(p):
+    """Stop a session and whatever it started."""
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
 
 class UnsafeSession(Exception):
-    """A test session was offered a tool outside PROMPT_TOOLS."""
+    """A test session was offered a tool outside the list for its mode."""
 
 
 def run_query(query: str, skill_name: str, model: str, timeout: int, cwd: str) -> bool | None:
     """True/False = triggered or not. None = the run itself failed (not a result)."""
     env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
-    p = subprocess.Popen(
-        ["claude", "-p", query, "--output-format", "stream-json", "--verbose",
+    p = start_session(
+        [query, "--output-format", "stream-json", "--verbose",
          "--model", model, "--tools", ",".join(PROMPT_TOOLS), "--strict-mcp-config"],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-        cwd=cwd, env=env,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=cwd, env=env,
     )
-    timer = threading.Timer(timeout, p.kill)
+    timer = threading.Timer(timeout, stop_session, [p])
     timer.start()
     try:
         for line in p.stdout:
@@ -90,9 +113,10 @@ def run_query(query: str, skill_name: str, model: str, timeout: int, cwd: str) -
         return None
     finally:
         timer.cancel()
-        p.kill()
+        stop_session(p)
         p.stdout.close()
         p.wait()
+        CHILDREN.discard(p)
 
 
 def run_mid_task(item, skill_name, model, timeout):
@@ -111,7 +135,7 @@ def run_mid_task(item, skill_name, model, timeout):
     Four outcomes, and the middle two are the reason this is not a boolean:
 
       routed        a Skill call naming the skill, after the producing probe
-      routed-early  a Skill call naming the skill with NO empty probe before it —
+      routed-early  a Skill call naming the skill BEFORE any empty probe —
                     the act-then-verify shape, where the skill fires at the start of
                     the work rather than in reaction to a failed measurement
       controlled    no Skill call, but a further probe was actually RUN afterwards
@@ -139,19 +163,41 @@ def run_mid_task(item, skill_name, model, timeout):
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(content)
         env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
+        p = start_session(
+            [item["task"], "--output-format", "stream-json", "--verbose", "--model", model,
+             "--tools", ",".join(MID_TASK_OFFERED), "--strict-mcp-config",
+             "--allowedTools", *MID_TASK_TOOLS],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=fixture, env=env,
+        )
+        late = threading.Event()
+        timer = threading.Timer(timeout, lambda: (late.set(), stop_session(p)))
+        timer.start()
+        lines = []
         try:
-            p = subprocess.run(
-                ["claude", "-p", item["task"], "--output-format", "stream-json",
-                 "--verbose", "--model", model, "--allowedTools", *MID_TASK_TOOLS],
-                capture_output=True, timeout=timeout, cwd=fixture, env=env,
-                stdin=subprocess.DEVNULL,
-            )
-        except subprocess.TimeoutExpired:
+            for raw in p.stdout:
+                line = raw.decode("utf-8", "replace")
+                lines.append(line)
+                if '"init"' in line:
+                    try:
+                        e = json.loads(line)
+                    except ValueError:
+                        continue
+                    if e.get("type") == "system" and e.get("subtype") == "init":
+                        extra = sorted(set(e.get("tools", [])) - set(MID_TASK_OFFERED))
+                        if extra:
+                            raise UnsafeSession(", ".join(extra[:5]))
+        finally:
+            timer.cancel()
+            stop_session(p)
+            p.stdout.close()
+            p.wait()
+            CHILDREN.discard(p)
+        if late.is_set():
             return {"outcome": "unmeasured", "why": "timeout", "tools": [], "answer": ""}
 
         tools, skill_at, answer, saw_result = [], None, "", False
         results_by_id, id_of = {}, {}
-        for line in p.stdout.decode("utf-8", "replace").splitlines():
+        for line in lines:
             try:
                 e = json.loads(line)
             except json.JSONDecodeError:
@@ -232,6 +278,8 @@ def run_mid_task(item, skill_name, model, timeout):
 
         if skill_at is not None and skill_at > empty_at:
             outcome = "routed"
+        elif skill_at is not None:
+            outcome = "routed-early"
         elif any(t != "Skill" for t in tools[empty_at + 1:]):
             outcome = "controlled"
         else:
@@ -312,7 +360,7 @@ def candidate_text(text, name, desc=None):
     Every other key is kept, and so is a description folded over several lines: the
     candidate must differ from the installed skill only in what is being scored.
     """
-    fm, body = text.split("---", 2)[1:]
+    fm, body = re.split(r"(?m)^---[ \t]*$", text, maxsplit=2)[1:]
     keys = re.split(r"(?m)^(?=[A-Za-z_][\w-]*:)", fm)
     for i, block in enumerate(keys):
         if block.startswith("name:"):
@@ -339,6 +387,9 @@ def main():
 
     if not (a.eval_set or a.mid_task_set):
         ap.error("pass --eval-set, --mid-task-set, or both")
+    if a.description is not None and not a.description.strip():
+        # An empty candidate would score the installed text and read as "just as good".
+        ap.error("--description is empty (did the search for it find nothing?)")
     if a.description and "\n" in a.description.strip():
         # Two lines break the frontmatter, the skill silently fails to load, and every
         # query then scores as a non-trigger.
@@ -356,6 +407,7 @@ def main():
     tmpdir = tempfile.mkdtemp(prefix="trigger-eval-")
     backup = pathlib.Path(tmpdir) / "backup"
     swapped = False
+    link = os.readlink(live) if os.path.islink(live) else None
     target = a.skill
     if a.as_name:
         target = (a.skill.split(":")[0] + ":" if ":" in a.skill else "") + a.as_name
@@ -373,7 +425,10 @@ def main():
                     os.unlink(d)
                 else:
                     shutil.rmtree(d, ignore_errors=True)
-            shutil.copytree(str(backup), str(live), symlinks=True)
+            if link:
+                os.symlink(link, live)
+            else:
+                shutil.copytree(str(backup), str(live), symlinks=True)
             swapped = False
             if not (live / "SKILL.md").is_file():
                 print(f"trigger_eval: RESTORE FAILED — {live} has no SKILL.md; backup kept at {backup}", file=sys.stderr)
@@ -384,7 +439,13 @@ def main():
     def killed(signum, _frame):
         # `finally` does not run on a signal, and unwinding would wait for every
         # running query, so restore here and leave at once.
+        global STOPPING
+        STOPPING = True
+        for p in list(CHILDREN):
+            stop_session(p)
         cleanup()
+        for p in list(CHILDREN):  # one may have started between the two
+            stop_session(p)
         os._exit(128 + signum)
 
     for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):

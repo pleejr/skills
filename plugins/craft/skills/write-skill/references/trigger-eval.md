@@ -15,7 +15,7 @@ Either fault makes a good description score 0%, and `run_loop.py` then rewrites 
 
 - **It tests the skill as installed, under its real name.** For `<plugin>:<name>` it reads the directory the session loads: the source tree for a directory marketplace, otherwise the installed copy. A bare name means `skills/<name>/` in the configuration directory.
 - **It counts a `Skill` call that names the skill.**
-- **It swaps a candidate in under the same name,** changing only the description, or only the name with `--as-name`. The original is restored when the run ends or is stopped with an ordinary signal. After a `kill -9` or a power loss, reinstall the plugin.
+- **It swaps a candidate in under the same name,** changing only the description, or only the name with `--as-name`. The original is restored when the run ends or is stopped with an ordinary signal. After a `kill -9` or a power loss, copy it back from `$TMPDIR/trigger-eval-*/backup`. If that is gone, reinstall the plugin, or use git for a directory marketplace, where the swapped directory is the source tree.
 - **It gives prompt-test sessions only `Read`, `Glob`, `Grep`, and `Skill`,** with no connectors, and stops each one once the skill is called. If a session reports any other tool, the run ends as `instrument: FAILURE`. Before 2026-12-30 these sessions had every tool and the machine's allow rules, so older scores were taken under different conditions; score both descriptions again instead of comparing across that date.
 - **It refuses to score when its control prompt does not trigger,** and prints `instrument: FAILURE`. A test that cannot see a known-good case says nothing about an unknown one.
 
@@ -29,12 +29,12 @@ An ordinary eval set is written in the user's voice: "the query came back empty,
 python3 scripts/trigger_eval.py --skill <plugin>:<name> --mid-task-set references/trigger-eval-sets/<name>-midtask.json --runs 1 --workers 4 --timeout 240
 ```
 
-Each item is a task plus a fixture built so that the natural first probe returns nothing. The score depends on what Claude does next.
+Each item is a task plus a fixture built so that the natural first probe returns nothing. The score depends on what Claude does next. The session gets `Bash`, the read tools, `Edit`, `Write`, and `Skill`, with no connectors. Any other tool ends the run.
 
 | Outcome | Meaning | Item that should trigger |
 |---|---|---|
 | `routed` | The skill was called after the empty result | pass |
-| `routed-early` | The skill was called and no probe had come back empty | pass |
+| `routed-early` | The skill was called before any probe came back empty | pass |
 | `controlled` | No skill call, but another probe was run | pass |
 | `bare` | The empty result was reported with neither | fail |
 | `no-empty-result` | Nothing came back empty | not scored: the fixture is at fault |

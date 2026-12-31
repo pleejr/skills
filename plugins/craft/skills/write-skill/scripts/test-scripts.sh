@@ -17,7 +17,7 @@ printf '[{"query":"q","should_trigger":true}]' > "$T/set.json"
 cat > "$T/bin/claude" <<'S'
 #!/bin/sh
 cat "$CLAUDE_CONFIG_DIR"/skills/*/SKILL.md > "$SNAP"
-[ -n "${HANG:-}" ] && exec sleep 5
+[ -n "${HANG:-}" ] && { sleep 3; touch "$SNAP.survived"; exit; }
 echo "$@" > "$SNAP.args"
 printf '{"type":"system","subtype":"init","tools":[%s]}\n' "${TOOLS:-\"Read\",\"Skill\"}"
 [ -n "${TOOLS:-}" ] && { sleep 1; touch "$SNAP.acted"; }
@@ -56,6 +56,24 @@ for _ in $(seq 50); do [ -s "$SNAP" ] && break; sleep 0.1; done
 has "$SNAP" KILLED && ok "(the run was killed while the candidate was installed)" || bad "the kill test never saw the candidate"
 kill -TERM "$pid"; wait "$pid" 2>/dev/null
 cmp -s "$SKILL" "$T/original" && ok "a killed run restores the installed skill" || bad "SIGTERM left the candidate installed"
+sleep 3.5; [ ! -e "$SNAP.survived" ] && ok "and stops its sessions" || bad "a session outlived the killed run"
+rm -f "$SNAP"; ev --description "" >/dev/null 2>&1
+[ ! -e "$SNAP" ] && ok "an empty candidate description is refused" || bad "an empty candidate scored the installed text"
+ev --description "one --- two" >/dev/null; has "$SNAP" "description: one --- two" && has "$SNAP" "allowed-tools: Bash" && ok "dashes inside a candidate are kept" || bad "dashes broke the candidate"
+printf -- '---\nname: demo-skill\ndescription: a --- b\nallowed-tools: Bash\n---\nbody\n' > "$SKILL"
+ev --description "NEW" >/dev/null; has "$SNAP" "description: NEW" && ! has "$SNAP" "a --- b" && has "$SNAP" "allowed-tools: Bash" && ok "dashes inside the installed description are not the delimiter" || bad "the installed text was split at the wrong dashes"
+cp "$T/original" "$SKILL"
+mv "$T/cfg/skills/demo-skill" "$T/real"; ln -s "$T/real" "$T/cfg/skills/demo-skill"
+ev --description "LINKED" >/dev/null
+[ "$(readlink "$T/cfg/skills/demo-skill")" = "$T/real" ] && cmp -s "$T/real/SKILL.md" "$T/original" && ok "a linked skill comes back as a link" || bad "the link became a copy"
+printf '[{"detector_control":true,"should_trigger":true,"task":"t","fixture":{"a":"b"}},{"should_trigger":true,"task":"u"}]' > "$T/mid.json"
+mid() { env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED=demo-skill TOOLS="${TOOLS:-}" \
+        python3 "$HERE/trigger_eval.py" --skill demo-skill --mid-task-set "$T/mid.json" --runs 1; }
+TOOLS=""; out="$(mid)"
+case "$out" in *'"passed": 1'*) ok "a mid-task run is scored";; *) bad "mid-task run: $out";; esac
+grep -q -- "--strict-mcp-config" "$SNAP.args" && grep -qE -- "--tools Bash,Grep,Glob,Read,Skill,Edit,Write( |$)" "$SNAP.args" && ok "a mid-task session gets no connectors and a fixed list of tools" || bad "mid-task sessions are open: $(cat "$SNAP.args")"
+TOOLS='"Bash","mcp__chat__send"'; out="$(mid)"; TOOLS=""
+case "$out" in *'"instrument": "FAILURE"'*mcp__chat__send*) ok "a connector in a mid-task session stops the run";; *) bad "an unsafe mid-task session was scored: $out";; esac
 
 echo "rename_sweep.py"
 for d in repo repo/.worktrees/other; do

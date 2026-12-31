@@ -98,9 +98,11 @@ python3 scripts/trigger_eval.py --skill <plugin>:<name> --mid-task-set reference
 
 **While a candidate is scored, it replaces the installed skill** for every session on the machine. Run one test at a time, let it finish, and check afterwards that the installed file is back.
 
-**Prompt tests cannot act; mid-task tests can.** A prompt-test session gets only read tools and no connectors, because it inherits the machine's allow rules and would otherwise carry out "release this to production". Mid-task sessions keep Bash, so never write a mid-task item that points at a real system.
+**Prompt tests cannot act; mid-task tests can.** A prompt-test session gets only read tools and no connectors, because it inherits the machine's allow rules and would otherwise carry out "release this to production". Mid-task sessions keep `Bash`, `Edit`, and `Write`, though no connectors, so never write a mid-task item that points at a real system.
 
 **Add the mid-task test when the skill should fire on Claude's own work,** such as an empty search result it is about to report. Prompt tests cannot reach that case, and a skill can pass all of them without ever firing in practice. `references/trigger-eval.md` covers writing the fixture, the required `detector_control` item, and reading the outcomes.
+
+After changing `trigger_eval.py` or `rename_sweep.py`, run `scripts/test-scripts.sh`. It is free.
 
 **From `skill-creator`, take suggestions but not scores.** `improve_description.py` diagnoses failures well. `run_eval.py`, which `run_loop.py` also uses, scores the skill under a changed name, and the name affects routing, so confirm any description it prefers with the script above.
 
