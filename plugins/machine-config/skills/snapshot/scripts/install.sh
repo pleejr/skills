@@ -51,15 +51,21 @@ command -v jq >/dev/null 2>&1 || { echo "install: jq is required" >&2; exit 2; }
 
 # ---- 1. SessionEnd hook -------------------------------------------------------------------
 [ -f "$settings" ] || echo '{}' > "$settings"
-jq empty "$settings" 2>/dev/null || { echo "install: $settings is not valid JSON — fix it first" >&2; exit 2; }
+# An empty file passes `jq empty`, and every edit of it below would come out empty as well.
+jq -e 'type == "object"' "$settings" >/dev/null 2>&1 || { echo "install: $settings is not a JSON object — fix it first" >&2; exit 2; }
+cannot_edit() { echo "install: cannot read the hooks in $settings; nothing changed" >&2; exit 2; }
 
 if [ "$remove" -eq 1 ]; then
   # By suffix as well as exact path: an older install wired the skill through the repo's
   # skills/machine-config symlink, so its command names a different path to the same script.
   new="$(jq --arg c "$cmd" '
     if (.hooks.SessionEnd? | type) == "array" then
-      .hooks.SessionEnd |= (map(.hooks |= map(select(.command != $c and ((.command // "") | endswith("/machine-config/scripts/autosave.sh") | not)))) | map(select((.hooks|length) > 0)))
-    else . end' "$settings")"
+      .hooks.SessionEnd |= map(
+        if type == "object" and (.hooks | type) == "array" then
+          .hooks |= map(select(.command != $c and ((.command // "") | endswith("/machine-config/scripts/autosave.sh") | not)))
+          | select((.hooks | length) > 0)
+        else . end)
+    else . end' "$settings")" || cannot_edit
   [ "$new" = "$(jq . "$settings")" ] && new=""
 else
   # Present already? Leave it alone rather than appending a duplicate on every run.
@@ -69,13 +75,16 @@ else
     new="$(jq --arg c "$cmd" '
       .hooks //= {} |
       .hooks.SessionEnd //= [] |
-      .hooks.SessionEnd += [{hooks: [{type: "command", command: $c, timeout: 30}]}]' "$settings")"
+      .hooks.SessionEnd += [{hooks: [{type: "command", command: $c, timeout: 30}]}]' "$settings")" || cannot_edit
   fi
 fi
 
 if [ -n "${new:-}" ]; then
-  cp "$settings" "$settings.bak.$(date +%Y%m%d%H%M%S)"
-  printf '%s\n' "$new" > "$settings"
+  # Stop at a failure, before the links below: autosave is not wired (or not removed), and a
+  # half-done run that ends in "linked" would read as done.
+  mc_back_up "$settings" || { echo "install: could not back up $settings; nothing changed" >&2; exit 2; }
+  printf '%s\n' "$new" | mc_put "$settings" \
+    || { mc_drop_backup "$settings"; echo "install: could not write $settings; nothing changed" >&2; exit 2; }
   if [ "$remove" -eq 1 ]; then echo "install: removed SessionEnd autosave hook"
   else echo "install: wired SessionEnd autosave hook -> $cmd"; fi
 else

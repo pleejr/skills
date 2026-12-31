@@ -1,7 +1,7 @@
 ---
 name: snapshot
 description: This skill should be used to keep a machine's Claude Code configuration recoverable and shared — save the config directory (settings, hooks, statusLine, enabled plugins, the list of repositories to clone) into a git repo the user controls, check it for drift, and share preferences and output styles between machines. Sets up an automatic save at the end of each session and installs shared styles at the start; its scripts never start `claude`, and refuse anything that looks like a credential. Triggers: "back up my Claude config", "snapshot my settings", "make my config recoverable", "my config has drifted from its snapshot", "my config repo is stale", "sync my preferences between machines", "share my output styles between my laptops", "promote this output style", "what happens if this machine dies", "is my setup backed up". Distinct from `restore` (rebuilds a machine FROM a snapshot, and reads a machine back after a change) and from the plugin marketplace (which installs and updates the skills). NOT a dotfiles manager (Claude Code config only) and NOT a secrets manager.
-version: 3.0.1
+version: 3.0.2
 summary: Keep a machine's Claude Code config recoverable — saved to a git repo at the end of each session, scanned for secrets, with preferences and output styles shared between machines.
 ---
 
@@ -44,7 +44,7 @@ claude plugin install machine-config@pleejr      # brings the hooks
 Then give the repo a **private** remote and run `git push -u origin HEAD:main`, where `main` is its default branch, or losing the machine loses the snapshot too. From then on it runs by itself:
 
 - **When a session ends,** `autosave.sh` saves, commits, and pushes if something changed. It runs detached, so closing the window does not stop it.
-- **When a session starts,** a hook installs shared output styles, and warns about drift or a refused save. **It says nothing about a commit or push that failed,** which section 1 finds.
+- **When a session starts,** a hook installs shared output styles, and warns about drift, a refused save, an unfinished merge that blocks the save, or a style it could not replace. **It says nothing about a commit or push that failed,** which section 1 finds.
 
 On a machine without the plugin, `"$S/install.sh"` wires the save, and `--remove` undoes it. It adds the drift warning and the shared styles only when `session-checks.d/` exists in the config directory. With the plugin on, it only removes its own older wiring.
 
@@ -97,12 +97,12 @@ MC_SKILLS_REPO=<skills clone> "$S/apply.sh" --promote <name> --to skills|config 
 ## 5. Rules for the scripts
 
 - **A refusal is never bypassed.** `backup.sh` exits 2 on anything that looks like a credential, because autosave pushes with nobody watching. Move the value to a file with mode 600 and run it again. If the pattern misses a kind of secret, widen `MC_SECRET_RE` in `lib.sh`. Never remove the check.
-- **Autosave commits only this machine's folder.** Anything else in the config repo, such as a `shared/` edit, stays as it is, staged or not. During an unfinished merge or cherry-pick there, it saves nothing until that is finished, and nothing warns about it.
+- **Autosave commits only this machine's folder.** Anything else in the config repo, such as a `shared/` edit, stays as it is, staged or not. During an unfinished merge or cherry-pick there, it saves nothing until that is finished, and the next session start says so.
 - **Config is saved, and history is not:** no conversations, `projects/`, `sessions/`, telemetry, or caches. A skill's lasting on-or-off mode belongs in `skill-state/`, which is saved whole, together with `bin/`, `hooks/`, and `output-styles/`. A loose file is saved only if `MC_FILES` in `lib.sh` names it.
 - **No script here may start `claude`,** not even `claude --version`. They run from session hooks.
 - **The repository list** comes from `$MC_REPOS_DIR`, else `REPOS_DIR` in `skill-config.env`, else `~/Documents/repos`.
 
-After changing a script, run its test: `test-apply.sh`, `test-autosave.sh`, `test-marketplaces.sh`, or `test-restore.sh`. This repo runs no CI.
+After changing a script, run its test: `test-apply.sh`, `test-autosave.sh`, `test-marketplaces.sh`, or `test-restore.sh` (which also covers `install.sh`). This repo runs no CI.
 
 ## 6. Write instructions for another machine
 

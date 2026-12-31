@@ -10,7 +10,9 @@
 # $SUBJECT re-points at a mutated copy, which is how that pass is run.
 #
 # Usage: scripts/test-apply.sh          (exit 0 = every guard held)
-set -uo pipefail
+# No pipefail: grep -q leaves at the first match, and the printf it cuts off would then fail the
+# check, about once in a thousand under load.
+set -u
 here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 S="${SUBJECT:-$here/apply.sh}"
 T="$(mktemp -d)"; export CLAUDE_CONFIG_DIR="$T/cfg"
@@ -270,6 +272,28 @@ printf '{"drifted":true}\n' > "$CLAUDE_CONFIG_DIR/keybindings.json"
 sc
 printf '%s' "$scout" | sed -n 1p | grep -q 'snapshot stale'; ck $? "session-check: still reports snapshot drift"
 
+# An unfinished merge or cherry-pick blocks autosave's commit, resolved or not. A stopped
+# revert does not, so it must stay out of the banner.
+! printf '%s' "$scout" | grep -q 'autosave BLOCKED'; ck $? "session-check: no autosave warning with nothing unfinished"
+R="$MACHINE_CONFIG_REPO"; rg() { git -C "$R" -c user.email=t@example.invalid -c user.name=t "$@"; }
+[ -d "$R/.git" ] || rg init -q -b main
+rg add -A; rg commit -qm base --allow-empty; tip="$(rg rev-parse HEAD)"
+for op in MERGE_HEAD:merge CHERRY_PICK_HEAD:cherry-pick; do
+  printf '%s\n' "$tip" > "$R/.git/${op%%:*}"
+  rg commit -qm x --allow-empty -- machines >/dev/null 2>&1; [ $? -ne 0 ]; ck $? "fixture: git does refuse the commit during a ${op#*:}"
+  sc
+  printf '%s' "$scout" | sed -n 1p | grep -q "autosave BLOCKED (unfinished ${op#*:})"; ck $? "session-check: an unfinished ${op#*:} is in the banner"
+  printf '%s' "$scout" | grep -q "ACTION — the config repo ($R) has an unfinished ${op#*:}"; ck $? "session-check: and the note says where"
+  [ "$scrc" -eq 0 ]; ck $? "session-check: and it still exits 0"
+  rm -f "$R/.git/${op%%:*}"
+done
+printf '%s\n' "$tip" > "$R/.git/CHERRY_PICK_HEAD"; mkdir "$R/.git/rebase-merge"; sc
+printf '%s' "$scout" | sed -n 1p | grep -q 'unfinished rebase'; ck $? "session-check: a rebase stopped on an empty commit is called a rebase"
+rm -rf "$R/.git/CHERRY_PICK_HEAD" "$R/.git/rebase-merge"
+printf '%s\n' "$tip" > "$R/.git/REVERT_HEAD"; sc
+! printf '%s' "$scout" | grep -q 'autosave BLOCKED'; ck $? "session-check: a revert, which does not block autosave, is not reported"
+rm -f "$R/.git/REVERT_HEAD"
+
 # --- reset — section 15 deliberately leaves a REFUSED style behind, and every assertion
 # below reads the exit status, so its refusal would be attributed to the second store.
 rm -f "$DST/Unapplied.md" "$MACHINE_CONFIG_REPO/shared/output-styles/Unapplied.md"
@@ -451,19 +475,103 @@ printf -- '---\nname: Promoted\n---\n\nOnly on this machine.\n' > "$DST/Promoted
 cp "$DST/Promoted.md" "$T/promoted.orig"
 sum="$(cksum < "$DST/Promoted.md" | tr -d ' ')"   # as lib.sh mc_sum
 printf '%s Promoted.md\n' "$sum" >> "$MAN"
-mkdir -p "$T/nocp"; printf '#!/bin/sh\nexit 1\n' > "$T/nocp/cp"; chmod +x "$T/nocp/cp"   # every backup fails
+mkdir -p "$T/nocp"; printf '#!/bin/sh\necho "cp: disk says no" >&2\nexit 1\n' > "$T/nocp/cp"; chmod +x "$T/nocp/cp"   # every backup fails
 PATH="$T/nocp:$PATH" run --styles-only
+[ "$rc" -eq 4 ]; ck $? "takeover: a failed backup exits 4"
 cmp -s "$DST/Promoted.md" "$T/promoted.orig"; ck $? "takeover: not removed when the backup fails"
+saout="$(PATH="$T/nocp:$PATH" bash "$SA" 2>&1)"
+printf '%s' "$saout" | sed -n 1p | grep -q 'styles: NOT UPDATED'; ck $? "session-apply: a failed backup is in the banner"
+printf '%s' "$saout" | grep -q 'could not back up .*Promoted.md'; ck $? "session-apply: and the note names the style"
+printf '%s' "$saout" | grep -q '1 in all' && printf '%s' "$saout" | grep -q '^cp: disk says no'; ck $? "session-apply: with the count and the real error"
 run --check --styles-only
 ! ls "$DST"/Promoted.md.bak.* >/dev/null 2>&1; ck $? "takeover: --check makes no backup"
+mkdir -p "$T/norm"; printf '#!/bin/sh\ncase "$*" in *.md) echo "rm: disk says no" >&2; exit 1 ;; esac\nexec /bin/rm "$@"\n' > "$T/norm/rm"; chmod +x "$T/norm/rm"
+PATH="$T/norm:$PATH" run --styles-only
+[ "$rc" -eq 4 ] && printf '%s' "$out" | grep -q 'could not remove .*Promoted.md' && ! printf '%s' "$out" | grep -q 'removed .*Promoted.md'; ck $? "takeover: a removal that fails is not called one"
+grep -q ' Promoted.md$' "$MAN" && ! ls "$DST"/Promoted.md.bak.* >/dev/null 2>&1; ck $? "takeover: and is tried again, without a backup each time"
 run --styles-only
 [ ! -e "$DST/Promoted.md" ]; ck $? "takeover: a managed copy that differs from the plugin's is removed"
 cat "$DST"/Promoted.md.bak.* 2>/dev/null | cmp -s - "$T/promoted.orig"; ck $? "takeover: and its text is kept in a backup"
 printf '%s' "$out" | grep -q 'backup alongside'; ck $? "takeover: and says so"
+# The same removal at session start, where the only reader is the note.
+rm -f "$DST"/Promoted.md.bak.*; cp "$T/promoted.orig" "$DST/Promoted.md"; printf '%s Promoted.md\n' "$sum" >> "$MAN"
+sa
+printf '%s' "$saout" | grep -q 'may be the only copy' && printf '%s' "$saout" | grep -q "^$DST/Promoted.md$"; ck $? "session-apply: says that a removed style's text was kept"
+! printf '%s' "$saout" | grep -q 'NOT UPDATED'; ck $? "session-apply: and does not call that a failure"
+cp "$SK/Promoted.md" "$DST/Promoted.md"; printf '%s Promoted.md\n' "$(cksum < "$DST/Promoted.md" | tr -d ' ')" >> "$MAN"
+sa
+[ ! -e "$DST/Promoted.md" ] && ! printf '%s' "$saout" | grep -q 'only copy'; ck $? "session-apply: silent about backups when the plugin has the same text"
 rm -f "$SK/Promoted.md" "$DST"/Promoted.md.bak.*
 cp "$T/settings.pre-craft" "$CLAUDE_CONFIG_DIR/settings.json"
 rm -f "$SK/Taken.md" "$SK/Edited.md" "$SK/Newer.md" "$DST/Edited.md"
 
+# --- 24. an overwrite that fails is reported as not done -------------------------------------
+# A fake mv that fails for the file itself and still lets the manifest be written; a fake cp
+# that fails every backup; and a fixed clock, so that two backups fall in the same second.
+mkdir -p "$T/nomv" "$T/clock"
+printf '#!/bin/sh\nfor a; do l="$a"; done\ncase "$l" in *.md|*settings.json) echo "mv: disk says no" >&2; exit 1 ;; esac\nexec /bin/mv "$@"\n' > "$T/nomv/mv"
+printf '#!/bin/sh\necho 20260101000000\n' > "$T/clock/date"; chmod +x "$T/nomv/mv" "$T/clock/date"
+style Writes 'First.'; PATH="$T/nomv:$PATH" run --styles-only
+[ "$rc" -eq 4 ] && [ ! -e "$DST/Writes.md" ]; ck $? "write fails: a new style is not left half there, and exits 4"
+! printf '%s' "$out" | grep -q 'apply: installed'; ck $? "write fails: and is not called installed"
+run --styles-only; [ -f "$DST/Writes.md" ]; ck $? "write fails: the next run installs it"
+cp "$DST/Writes.md" "$T/writes.orig"; style Writes 'Second.'
+saout="$(PATH="$T/nomv:$PATH" bash "$SA" 2>&1)"
+cmp -s "$DST/Writes.md" "$T/writes.orig"; ck $? "write fails: an update leaves the old text whole"
+printf '%s' "$saout" | sed -n 1p | grep -q 'styles: NOT UPDATED' && ! printf '%s' "$saout" | grep -qE 'Writes.md (installed|updated)|apply FAILED'; ck $? "write fails: session start says so, once, and claims no update"
+printf '%s' "$saout" | grep -q '^mv: disk says no'; ck $? "write fails: with the real error"
+! ls "$DST"/*.tmp.* >/dev/null 2>&1; ck $? "write fails: no temporary file is left"
+! ls "$DST"/Writes.md.bak.* >/dev/null 2>&1; ck $? "write fails: no backup piles up"
+style Refused 'Lives in /Users/someone/x.'; PATH="$T/nomv:$PATH" run --styles-only
+[ "$rc" -eq 3 ]; ck $? "write fails: a refusal in the same run still exits 3"
+rm -f "$MACHINE_CONFIG_REPO/shared/output-styles/Refused.md"
+printf '#!/bin/sh\nfor a; do l="$a"; done\nprintf half > "$l"\nexit 1\n' > "$T/nocp/cp"; PATH="$T/nocp:$PATH" run --styles-only
+[ "$rc" -eq 4 ] && ! ls "$DST"/Writes.md.bak.* >/dev/null 2>&1; ck $? "write fails: half a backup is not kept"
+run --styles-only; grep -q 'Second' "$DST/Writes.md"; ck $? "write fails: the next run updates it, not refused as a local edit"
+rm -f "$DST"/Writes.md.bak.*
+printf 'mine 0\n' > "$DST/Writes.md"; PATH="$T/nomv:$PATH" run --styles-only --force
+[ "$rc" -eq 4 ] && grep -q 'mine 0' "$DST/Writes.md" && ! ls "$DST"/Writes.md.bak.* >/dev/null 2>&1; ck $? "write fails: --force too leaves the text, and no backup"
+mv "$DST/Writes.md" "$T/w"; ln -s Writes.md "$DST/Writes.md"
+bash "$SA" > "$T/loop" 2>&1 & p=$!; ( sleep 15; kill "$p" 2>/dev/null ) 2>/dev/null & w=$!; wait "$p" 2>/dev/null; kill "$w" 2>/dev/null
+grep -q 'Writes.md is a symlink loop' "$T/loop"; ck $? "write fails: a symlink loop is reported, and does not hang session start"
+rm -f "$DST/Writes.md"; mv "$T/w" "$DST/Writes.md"
+printf 'mine 1\n' > "$DST/Writes.md"; PATH="$T/clock:$PATH" run --styles-only --force
+printf 'mine 2\n' > "$DST/Writes.md"; PATH="$T/clock:$PATH" run --styles-only --force
+[ "$(cat "$DST"/Writes.md.bak.20260101000000* | sort | tr '\n' ' ')" = "mine 1 mine 2 " ]; ck $? "backups: two in one second are both kept"
+rm -f "$MACHINE_CONFIG_REPO/shared/output-styles/Writes.md" "$DST"/Writes.md*
+
+ST="$CLAUDE_CONFIG_DIR/settings.json"
+printf '{"model":"opus","theme":"failing"}\n' > "$MACHINE_CONFIG_REPO/shared/settings.shared.json"
+chmod 640 "$ST"; cp "$ST" "$T/st.orig"
+PATH="$T/nocp:$PATH" run --settings-only
+[ "$rc" -eq 4 ] && cmp -s "$ST" "$T/st.orig"; ck $? "settings: not touched when the backup fails, and exits 4"
+printf '%s' "$out" | grep -q 'could not back up' && ! printf '%s' "$out" | grep -q 'merged shared'; ck $? "settings: and says so instead of claiming a merge"
+PATH="$T/nomv:$PATH" run --settings-only
+[ "$rc" -eq 4 ] && cmp -s "$ST" "$T/st.orig"; ck $? "settings: still whole when the write fails"
+! ls "$ST".bak.* 2>/dev/null | while read -r b; do cmp -s "$b" "$ST" && echo same; done | grep -q same; ck $? "settings: and no backup of it is left"
+chmod 440 "$ST"; run --settings-only
+[ "$rc" -eq 4 ] && cmp -s "$ST" "$T/st.orig" && printf '%s' "$out" | grep -q 'is read-only'; ck $? "settings: a read-only file is refused, with the reason"
+chmod 640 "$ST"
+run --settings-only
+[ "$rc" -eq 0 ] && grep -q failing "$ST"; ck $? "settings: CONTROL, the same change applies when nothing fails"
+[ "$(ls -l "$ST" | cut -c1-10)" = "-rw-r-----" ]; ck $? "settings: keeps its mode"
+mv "$ST" "$T/st.real"; mkdir -p "$T/a b"; ln -s ../st.real "$T/a b/mid"; ln -s "$T/a b/mid" "$ST"
+printf '{"model":"opus","theme":"linked"}\n' > "$MACHINE_CONFIG_REPO/shared/settings.shared.json"; run --settings-only
+[ -L "$ST" ] && grep -q linked "$T/st.real"; ck $? "settings: a symlink is written through, not replaced"
+[ -L "$T/a b/mid" ]; ck $? "settings: through two links, one of them relative"
+cp "$T/st.real" "$T/st.orig"
+for bad in '' '[]'; do
+  printf '%s' "$bad" > "$T/st.real"; run --settings-only
+  [ "$rc" -eq 2 ] && [ "$(cat "$T/st.real")" = "$bad" ]; ck $? "settings: a settings.json that is no object is left alone: '$bad'"
+done
+cp "$T/st.orig" "$T/st.real"
+printf '{"hooks":{},"theme":"other"}' > "$MACHINE_CONFIG_REPO/shared/settings.shared.json"; sc
+printf '%s' "$scout" | grep -q "REFUSING 'hooks'" && ! printf '%s' "$scout" | grep -q 'keys that differ'; ck $? "session-check: a refusal gives the refusal alone"
+for bad in '' '[]' 'null'; do
+  printf '%s' "$bad" > "$MACHINE_CONFIG_REPO/shared/settings.shared.json"; run --settings-only
+  [ "$rc" -eq 2 ] && cmp -s "$T/st.real" "$T/st.orig"; ck $? "settings: a shared file that is no object writes nothing: '$bad'"
+done
+sc; printf '%s' "$scout" | grep -q 'settings.shared.json is not a JSON object' && ! printf '%s' "$scout" | grep -q 'shared prefs to apply'; ck $? "session-check: gives that reason, and does not offer the apply"
 
 rm -rf "$T"
 [ "$fail" -eq 0 ] && echo "shared-output-styles: OK" || { echo "shared-output-styles: FAILURES above"; exit 1; }

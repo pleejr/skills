@@ -2,7 +2,9 @@
 # test-check.sh — fixture suite for check.py. Every marketplace is a local git repo; GitHub
 # sources are mapped onto them with PLUGIN_UPDATES_GITHUB_BASE, so nothing touches the network.
 # Each case asserts the red (an outdated plugin is named) and the control (a current one is not).
-set -uo pipefail
+# No pipefail: grep -q leaves at the first match, and the printf it cuts off would then fail the
+# check, about once in a thousand under load.
+set -u
 here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHECK="$here/check.py"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
@@ -107,7 +109,7 @@ if ! printf '%s' "$out" | grep -q 'not checked'; then ck 0 "no plugin is left un
 # CONTROL: the external lookup obeys the interval like every other one.
 manifest "$X" cg 0.6.0; commit "$X" bump2 >/dev/null; publish "$X"
 out="$(run | msg)"
-if ! printf '%s' "$out" | grep -q '0.6.0'; then ck 0 "an external lookup is rate-limited too"; else ck 1 "external repo re-fetched inside the interval: $out"; fi
+if ! printf '%s' "$out" | grep -qF '→ 0.6.0'; then ck 0 "an external lookup is rate-limited too"; else ck 1 "external repo re-fetched inside the interval: $out"; fi
 CG=0.6.0; UX="${UX1:0:12}"; UXS="$UX1"
 
 # 3 — an unversioned plugin is NOT outdated by a commit that only touches another plugin.
@@ -243,6 +245,110 @@ out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
 if printf '%s' "$out" | grep -q 'ver@mk 1.0.0 → 1.1.0' && printf '%s' "$out" | grep -q "unv@mk (source type 'url' is not checked"; then ck 0 "an unsupported source is not checked, and the others still are"; else ck 1 "unsupported source broke the check: $out"; fi
 catalog "$M" '[{"name":"ver","source":"./plugins/ver"},{"name":"unv","source":"./plugins/unv"},{"name":"other","source":"./plugins/other"}]'
 commit "$M" back >/dev/null; publish "$M"; cp "$T/inst.keep" "$G/plugins/installed_plugins.json"
+
+# 7g — a file that is JSON but not the expected shape affects only what it describes.
+GONE=0 installed 1.0.0 "$S0" 2.2.0 "$D0"
+bad() { # <label> <catalog json> <pattern that must appear>
+  printf '%s\n' "$2" > "$M/.claude-plugin/marketplace.json"; commit "$M" bad >/dev/null; publish "$M"
+  out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
+  if printf '%s' "$out" | grep -q "$3" && printf '%s' "$out" | grep -q '[1-9][0-9]* current' && ! printf '%s' "$out" | grep -q '@mk.*uninstall'; then ck 0 "$1"; else ck 1 "$1: $out $(tail -1 "$T/err")"; fi; }
+bad "a catalog that is not JSON is not checked, and drops nothing" '{nope' 'mk (no readable catalog)'
+bad "a catalog that is a list is not checked, and drops nothing" '[]' 'mk (no readable catalog)'
+bad "a catalog without a plugin list is not checked, and drops nothing" '{"name":"mk","plugins":{}}' 'mk (no readable catalog)'
+bad "one malformed entry is not checked, and the others still are" \
+  '{"name":"mk","plugins":[{"name":["x"]},{"name":"ver","source":"./plugins/ver"},{"name":"unv","source":{"source":"github","repo":7}},{"name":"gone","source":"./plugins/other"}]}' 'unv@mk (could not be read'
+if printf '%s' "$out" | grep -q 'ver@mk 1.0.0 → 1.1.0'; then ck 0 "and the outdated plugin beside it is still named"; else ck 1 "lost ver@mk: $out"; fi
+for mf in '[1]' '{nope' '{"version":{}}' '' $'\xff'; do
+printf '%s\n' "$mf" > "$M/plugins/ver/.claude-plugin/plugin.json"
+bad "a damaged plugin.json is not checked, never outdated: '$mf'" '{"name":"mk","plugins":[{"name":"ver","source":"./plugins/ver"},{"name":"unv","source":"./plugins/unv"},{"name":"gone","source":"./plugins/other"}]}' 'ver@mk (damaged '
+if printf '%s' "$out" | grep -q 'ver@mk .*→'; then ck 1 "offered as an update: $out"; else ck 0 "and is not offered as an update"; fi
+done
+bad "a plugin whose folder is missing is not checked, never current" '{"name":"mk","plugins":[{"name":"ver","source":"./plugins/typo"},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk (no folder plugins/typo in the marketplace)'
+manifest "$M/plugins/ver" ver 1.1.0; printf '\xef\xbb\xbf%s' "$(cat "$M/plugins/ver/.claude-plugin/plugin.json")" > "$M/plugins/ver/.claude-plugin/plugin.json"
+bad "a plugin.json that starts with a byte-order mark is read" '{"name":"mk","plugins":[{"name":"ver","source":"./plugins/ver"},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk 1.0.0 → 1.1.0'
+bad "a bare name resolves under metadata.pluginRoot" '{"name":"mk","metadata":{"pluginRoot":"./plugins"},"plugins":[{"name":"ver","source":"ver"},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk 1.0.0 → 1.1.0'
+bad "a leading slash is the repository root" '{"name":"mk","metadata":{"pluginRoot":"/plugins"},"plugins":[{"name":"ver","source":"ver"},{"name":"unv","source":"/plugins/unv"}]}' 'ver@mk 1.0.0 → 1.1.0'
+if printf '%s' "$out" | grep -q 'no folder'; then ck 1 "slash: $out"; else ck 0 "and no folder is called missing for it"; fi
+bad "and a path from the repository root still works beside it" '{"name":"mk","metadata":{"pluginRoot":"./plugins"},"plugins":[{"name":"ver","source":"plugins//ver/"},{"name":"unv","source":"unv"}]}' 'ver@mk 1.0.0 → 1.1.0'
+bad "a version in the catalog needs no folder to compare" '{"name":"mk","plugins":[{"name":"ver","version":"1.2.0","source":"./plugins/typo"},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk 1.0.0 → 1.2.0'
+ln -s ver "$M/plugins/link"
+bad "a folder that is a symlink is not checked, never current" '{"name":"mk","plugins":[{"name":"ver","source":"./plugins/link"},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk (its folder plugins/link is a symlink)'
+rm "$M/plugins/link"
+bad "a catalog nested too deep to read is not checked" "$(printf '[%.0s' $(seq 200000))" 'mk (no readable catalog)'
+bad "a damaged version in the catalog is not checked" '{"name":"mk","plugins":[{"name":"ver","version":["1"],"source":{"source":"github","repo":"x/cg"}},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk (damaged version'
+for en in '{"nmae":"ver"}' '"ver"' '{"name":["ver"]}'; do
+bad "a damaged entry does not read as a dropped plugin: $en" '{"name":"mk","plugins":['"$en"',{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk (not found in a catalog with damaged entries'
+done
+manifest "$M/plugins/ver" ver 1.1.0
+catalog "$M" '[{"name":"ver","source":"./plugins/ver"},{"name":"unv","source":"./plugins/unv"},{"name":"other","source":"./plugins/other"}]'
+commit "$M" back >/dev/null; publish "$M"
+for st in '[]' '{"mk":5,"dir":[]}' '{"mk":{"stamp":"x"},"dir":{"stamp":null,"upstream":7}}' '{"mk":{"stamp":NaN},"dir":{"stamp":Infinity}}' "{\"mk\":{\"stamp\":1$(printf '0%.0s' $(seq 400))}}"; do
+  printf '%s\n' "$st" > "$DATA/state.json"; out="$(run | msg)"
+  if printf '%s' "$out" | grep -q 'ver@mk 1.0.0 → 1.1.0' && ! printf '%s' "$out" | grep -q 'could not be read'; then ck 0 "a damaged state.json is replaced: $st"; else ck 1 "state $st: $out $(tail -1 "$T/err")"; fi
+done
+# The same with a recent stamp and the right source, which nothing else would look up again.
+# "dir" is behind its upstream by now, and only a lookup can say so.
+for kv in 'upstream=7' 'error=["x"]'; do
+  PLUGIN_UPDATES_INTERVAL=0 run >/dev/null
+  python3 - "$DATA/state.json" "$kv" <<'P'
+import json,sys
+p=sys.argv[1]; k,v=sys.argv[2].split("=",1); d=json.load(open(p)); d["dir"][k]=json.loads(v); json.dump(d,open(p,"w"))
+P
+  out="$(run | msg)"
+  if printf '%s' "$out" | grep -q 'dir marketplace clone is behind'; then ck 0 "a damaged entry is looked up again inside the interval: $kv"; else ck 1 "state $kv: $out $(tail -1 "$T/err")"; fi
+done
+# A clone whose own catalog is damaged, and whose upstream has the fix: the pull is still named.
+git -C "$D" update-ref refs/keep HEAD; echo '{nope' > "$D/.claude-plugin/marketplace.json"; commit "$D" broken >/dev/null
+out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
+if printf '%s' "$out" | grep -q 'dir (no readable catalog)' && printf '%s' "$out" | grep -q "git -C $D pull --ff-only" && printf '%s' "$out" | grep -q 'claude plugin update dp@dir'; then ck 0 "a damaged catalog does not hide that the clone is behind"; else ck 1 "pull lost: $out"; fi
+git -C "$D" reset -q --hard refs/keep
+# An external lookup that raises is still not checked in the next session.
+cp "$T/src/ext/.claude-plugin/marketplace.json" "$T/ext.keep"
+catalog "$T/src/ext" '[{"name":"cg","source":{"source":"git","url":5}},{"name":"uext","source":{"source":"github","repo":"x/unv-ext"}}]'
+commit "$T/src/ext" bad-url >/dev/null; publish "$T/src/ext"; PLUGIN_UPDATES_INTERVAL=0 run >/dev/null
+out="$(run | msg)"
+if printf '%s' "$out" | grep -q 'cg@ext (could not be read'; then ck 0 "an external lookup that raised is not current in the next session"; else ck 1 "second session: $out"; fi
+cp "$T/ext.keep" "$T/src/ext/.claude-plugin/marketplace.json"; commit "$T/src/ext" back >/dev/null; publish "$T/src/ext"
+# A damaged source in Claude Code's own list, and a data folder that cannot be written.
+cp "$G/plugins/known_marketplaces.json" "$T/known.bad"
+sed -i.bak 's|"directory","path":"[^"]*"|"directory","path":5|' "$G/plugins/known_marketplaces.json"
+out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
+if printf '%s' "$out" | grep -q 'ver@mk 1.0.0 → 1.1.0' && printf '%s' "$out" | grep -q 'dir (damaged entry in known_marketplaces.json)'; then ck 0 "a damaged marketplace source does not stop the others"; else ck 1 "known: $out $(tail -1 "$T/err")"; fi
+python3 - "$G/plugins/known_marketplaces.json" <<'P'
+import json,sys
+d=json.load(open(sys.argv[1])); del d["dir"]; json.dump(d,open(sys.argv[1],"w"))
+P
+out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
+if printf '%s' "$out" | grep -q 'dir (not in known_marketplaces.json)'; then ck 0 "a marketplace that is no longer listed says so"; else ck 1 "unlisted: $out"; fi
+python3 - "$G/plugins/known_marketplaces.json" <<'P'
+import json,sys
+d=json.load(open(sys.argv[1])); del d["mk"]; json.dump(d,open(sys.argv[1],"w"))
+P
+out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
+if printf '%s' "$out" | grep -q 'ver@mk 1.0.0 → 1.1.0' && ! printf '%s' "$out" | grep -q 'claude plugin.*mk'; then ck 0 "and offers no command that cannot work"; else ck 1 "unlisted commands: $out"; fi
+echo '{nope' > "$G/plugins/known_marketplaces.json"; out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
+if printf '%s' "$out" | grep -q 'mk (known_marketplaces.json could not be read'; then ck 0 "an unreadable list is named as the cause"; else ck 1 "unreadable list: $out"; fi
+cp "$T/known.bad" "$G/plugins/known_marketplaces.json"; rm -f "$G/plugins/known_marketplaces.json.bak"
+echo x > "$T/notadir"
+out="$(CLAUDE_PLUGIN_DATA="$T/notadir" run | msg)"
+if printf '%s' "$out" | grep -q "mk (local error: .*$T/notadir"; then ck 0 "a local disk error is named as one, with its path"; else ck 1 "disk: $out $(tail -1 "$T/err")"; fi
+
+# 7h — a plugin that IS the marketplace repository ("./"), versioned and not.
+RT="$T/src/root"; newrepo "$RT"; manifest "$RT" rp 1.0.0; catalog "$RT" '[{"name":"rp","source":"./"}]'
+R0="$(commit "$RT" seed)"; publish "$RT"
+cp "$G/plugins/known_marketplaces.json" "$T/known.keep"
+sed -i.bak 's|^{"mk"|{"root":{"source":{"source":"github","repo":"t/root"}},"mk"|' "$G/plugins/known_marketplaces.json"
+root() { printf '{"version":2,"plugins":{"rp@root":[{"scope":"user","version":"%s","gitCommitSha":"%s","lastUpdated":"2020-01-01T00:00:00.000Z"}]}}\n' "$1" "$R0" > "$G/plugins/installed_plugins.json"; out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"; }
+root 1.0.0; if printf '%s' "$out" | grep -q 'plugins: 1 current'; then ck 0 "a plugin at the repository root is current at its version"; else ck 1 "root, versioned: $out"; fi
+manifest "$RT" rp 1.1.0; commit "$RT" bump >/dev/null; publish "$RT"
+root 1.0.0; if printf '%s' "$out" | grep -q 'rp@root 1.0.0 → 1.1.0'; then ck 0 "and outdated when its version moves"; else ck 1 "root, bumped: $out"; fi
+catalog "$RT" '[{"name":"rp","source":"."}]'; commit "$RT" dot >/dev/null; publish "$RT"
+root 1.0.0; if printf '%s' "$out" | grep -q 'rp@root 1.0.0 → 1.1.0'; then ck 0 "and the same when its source is a bare dot"; else ck 1 "root, dot: $out"; fi
+manifest "$RT" rp; R0="$(commit "$RT" unversioned)"; publish "$RT"
+root "${R0:0:12}"; if printf '%s' "$out" | grep -q 'plugins: 1 current'; then ck 0 "an unversioned root plugin is current at its commit"; else ck 1 "root, unversioned: $out"; fi
+echo x > "$RT/f"; commit "$RT" change >/dev/null; publish "$RT"
+root "${R0:0:12}"; if printf '%s' "$out" | grep -q 'plugins: 1 outdated'; then ck 0 "and outdated when any file changes"; else ck 1 "root, changed: $out"; fi
+cp "$T/known.keep" "$G/plugins/known_marketplaces.json"; rm -f "$G/plugins/known_marketplaces.json.bak"; cp "$T/inst.keep" "$G/plugins/installed_plugins.json"
 
 # 7d — a GitHub source HTTPS cannot reach (private, no credential helper) is fetched over SSH.
 # Found live: a private marketplace read `not checked: pleejr-ww (lookup failed)` every session.

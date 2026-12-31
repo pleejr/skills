@@ -59,6 +59,19 @@ add_frag() { frag="${frag:+$frag · }$1"; }
 add_note() { notes="${notes}$1
 "; }
 
+# Git refuses autosave's commit (one folder, by path) while a merge or a cherry-pick is
+# unfinished, even with every conflict resolved, and autosave has no reader to tell. A rebase or
+# revert that stopped on a conflict does not block it.
+for op in MERGE_HEAD:merge CHERRY_PICK_HEAD:cherry-pick; do
+  git -C "$repo" rev-parse -q --verify "${op%%:*}" >/dev/null 2>&1 || continue
+  what="${op#*:}"
+  # A rebase that stopped on an empty commit leaves CHERRY_PICK_HEAD behind as well.
+  gd="$(git -C "$repo" rev-parse --absolute-git-dir 2>/dev/null)"
+  if [ -d "$gd/rebase-merge" ] || [ -d "$gd/rebase-apply" ]; then what="rebase"; fi
+  add_frag "configs: autosave BLOCKED (unfinished $what)"
+  add_note "ACTION — the config repo ($repo) has an unfinished $what, and git refuses autosave's commit until it is finished, so changes to this machine's Claude config are not being saved. Tell the user, and offer to look at it with them: finish it or abort it. Do not pick for the user; an abort discards the conflict resolutions made so far."
+done
+
 out="$("$here/backup.sh" --check 2>&1)"
 rc=$?
 
@@ -112,7 +125,7 @@ case "$arc" in
   *)
     add_frag "configs: prefs REFUSED"
     add_note "ACTION — apply.sh is refusing shared settings here, so this machine is not converging and will not start on its own. Reason follows:
-$(printf '%s\n' "$aout" | grep REFUSING | head -4)"
+$(if [ "$arc" -eq 3 ]; then printf '%s\n' "$aout" | grep REFUSING; else printf '%s\n' "$aout"; fi | head -4)"
     ;;
 esac
 

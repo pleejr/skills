@@ -163,6 +163,12 @@ mc_forget() { # <name> — drop this name's row
   awk -v n="$1" '$2 != n' "$manifest" > "$tmp" 2>/dev/null && mv -f "$tmp" "$manifest"
 }
 
+# Every overwrite and removal on this machine goes through mc_back_up and mc_put in lib.sh
+# (--promote writes to a store, where git keeps the old text). One that cannot be done is
+# reported as not done: "could not ..." on stderr, the old file untouched, and exit 4 at the end.
+failed=0
+could_not() { echo "apply: could not $1; left as it was" >&2; failed=1; }
+
 # The stores, most-local first, and the paths within them.
 styles_dirs="$(mc_styles_dirs "$repo")"
 styles_dst="$CFG/output-styles"
@@ -297,7 +303,8 @@ drift=0
 if [ -n "$repo" ] && [ "$do_settings" -eq 1 ]; then
   command -v jq >/dev/null 2>&1 || { echo "apply: jq is required" >&2; exit 2; }
   [ -f "$shared" ] || { echo "apply: no $shared" >&2; exit 2; }
-  jq empty "$shared" 2>/dev/null || { echo "apply: $shared is not valid JSON" >&2; exit 2; }
+  # `jq empty` accepts an empty file and a list, and merging either gives nothing at all.
+  jq -e 'type == "object"' "$shared" >/dev/null 2>&1 || { echo "apply: $shared is not a JSON object" >&2; exit 2; }
 
   DENY='["hooks","statusLine","permissions","autoMode","env"]'
 
@@ -312,10 +319,11 @@ if [ -n "$repo" ] && [ "$do_settings" -eq 1 ]; then
   safe_shared="$(jq --argjson d "$DENY" 'delpaths([$d[] | [.]])' "$shared")"
 
   [ -f "$settings" ] || echo '{}' > "$settings"
-  jq empty "$settings" 2>/dev/null || { echo "apply: $settings is not valid JSON — fix it first" >&2; exit 2; }
+  jq -e 'type == "object"' "$settings" >/dev/null 2>&1 || { echo "apply: $settings is not a JSON object — fix it first" >&2; exit 2; }
 
   # Shallow merge: shared wins for the keys it declares, everything else is untouched.
-  merged="$(jq -s '.[0] * .[1]' "$settings" <(printf '%s' "$safe_shared"))"
+  merged="$(jq -s '.[0] * .[1]' "$settings" <(printf '%s' "$safe_shared"))" && [ -n "$merged" ] \
+    || { echo "apply: could not merge $shared into $settings; nothing written" >&2; exit 2; }
 
   if [ "$merged" = "$(jq . "$settings")" ]; then
     echo "apply: settings in sync (no change)"
@@ -327,9 +335,10 @@ if [ -n "$repo" ] && [ "$do_settings" -eq 1 ]; then
     jq -n --argjson cur "$(jq . "$settings")" --argjson sh "$safe_shared" \
       '$sh | to_entries[] | select(.value != ($cur[.key])) | "  \(.key): \($cur[.key] // "unset") -> \(.value)"' -r
     if [ "$check_only" -eq 0 ]; then
-      cp "$settings" "$settings.bak.$(date +%Y%m%d%H%M%S)"
-      printf '%s\n' "$merged" > "$settings"
-      echo "apply: merged shared prefs into $settings (backup alongside)"
+      if ! mc_back_up "$settings"; then could_not "back up $settings"
+      elif ! printf '%s\n' "$merged" | mc_put "$settings"; then mc_drop_backup "$settings"; could_not "write $settings"
+      else echo "apply: merged shared prefs into $settings (backup alongside)"
+      fi
     fi
   fi
 fi
@@ -376,7 +385,9 @@ fi
 while IFS="$(printf '\t')" read -r name src; do
   [ -n "${name:-}" ] || continue
   # Already refused above as a conflict; installing either copy is the thing we declined.
-  printf '%s\n' "$dupes" | grep -qxF "$name" && continue
+  # Not through a pipe: grep -q leaves at the match, and pipefail then reports the printf that it
+  # cut off, so now and then a conflict would read as no conflict.
+  grep -qxF "$name" <<<"$dupes" && continue
 
   # Guard 1 — the file-shaped analogue of the key denylist above.
   if grep -aEq "$MC_MACHINE_LOCAL_RE" "$src" 2>/dev/null; then
@@ -395,7 +406,8 @@ while IFS="$(printf '\t')" read -r name src; do
     drift=1
     echo "apply: output style '$name' -> not installed here"
     if [ "$check_only" -eq 0 ]; then
-      mkdir -p "$styles_dst" && cp "$src" "$dst" && mc_record "$name" "$src_sum"
+      { mkdir -p "$styles_dst" && mc_put "$dst" < "$src"; } || { could_not "write $dst"; continue; }
+      mc_record "$name" "$src_sum"
       echo "apply: installed $dst"
     fi
     continue
@@ -429,8 +441,9 @@ while IFS="$(printf '\t')" read -r name src; do
     drift=1
     echo "apply: output style '$name' -> shared copy updated"
     if [ "$check_only" -eq 0 ]; then
-      cp "$dst" "$dst.bak.$(date +%Y%m%d%H%M%S)" || { echo "apply: could not back up $dst; left as it was" >&2; continue; }
-      cp "$src" "$dst" && mc_record "$name" "$src_sum"
+      mc_back_up "$dst" || { could_not "back up $dst"; continue; }
+      mc_put "$dst" < "$src" || { mc_drop_backup "$dst"; could_not "write $dst"; continue; }
+      mc_record "$name" "$src_sum"
       echo "apply: updated $dst (backup alongside)"
     fi
     continue
@@ -440,8 +453,9 @@ while IFS="$(printf '\t')" read -r name src; do
   # style that predates the shared one under the same name. Never overwritten on its own.
   drift=1
   if [ "$force" -eq 1 ]; then
-    cp "$dst" "$dst.bak.$(date +%Y%m%d%H%M%S)" || { echo "apply: could not back up $dst; left as it was" >&2; continue; }
-    cp "$src" "$dst" && mc_record "$name" "$src_sum"
+    mc_back_up "$dst" || { could_not "back up $dst"; continue; }
+    mc_put "$dst" < "$src" || { mc_drop_backup "$dst"; could_not "write $dst"; continue; }
+    mc_record "$name" "$src_sum"
     echo "apply: FORCED output style '$name' over a local copy this machine did not install (backup alongside)"
   else
     echo "apply: REFUSING output style '$name' — the copy here differs and this machine did not install it; it is hand-authored prose, not a cache" >&2
@@ -484,12 +498,13 @@ if [ -n "$plugin_dir" ] && [ -f "$manifest" ] && [ -d "$styles_dst" ]; then
     else
       # Installed and unedited is not the same as "the plugin has this text": after a promote
       # that was undone in the store, this copy is the only one. Keep it when they differ.
-      kept=""
+      kept=""; MC_BAK=""
       if ! cmp -s "$dst" "$plugin_dir/$name"; then
-        cp "$dst" "$dst.bak.$(date +%Y%m%d%H%M%S)" || { echo "apply: could not back up $dst; left in place" >&2; continue; }
+        mc_back_up "$dst" || { could_not "back up $dst"; continue; }
         kept=" (its text differed; backup alongside)"
       fi
-      rm -f "$dst" && mc_forget "$name"
+      rm -f "$dst" || { mc_drop_backup "$dst"; could_not "remove $dst"; continue; }
+      mc_forget "$name"
       echo "apply: removed $dst — the $MC_STYLES_PLUGIN plugin ships it as '$new_name'$kept"
     fi
     echo "apply:   a setting of \"outputStyle\": \"${old_name:-${name%.md}}\" must become \"$new_name\""
@@ -521,5 +536,7 @@ fi
 # Exit 3 = applied what it could, and refused at least one thing a shared store asked for. A
 # refusal that exits 0 is indistinguishable from a clean apply, which is the fail-open shape
 # this script's own header warns about; making the two events distinguishable costs nothing.
+# Exit 4 = something could not be backed up, written, or removed. A refusal comes first.
 [ "$refused" -eq 1 ] && exit 3
+[ "$failed" -eq 1 ] && exit 4
 exit 0

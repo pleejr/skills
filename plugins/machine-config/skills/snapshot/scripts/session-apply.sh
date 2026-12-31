@@ -68,6 +68,12 @@ changed="${changed% }"
 # setting's old and new names. Pairs, one per line: <old name><TAB><new name>.
 taken="$(printf '%s\n' "$out" | sed -n 's/^apply:   a setting of "outputStyle": "\(.*\)" must become "\(.*\)"$/\1	\2/p')"
 
+# Backups: removed styles whose text was kept, and styles left alone because the
+# backup or the write failed. The second kind changes nothing on disk, so nothing else would
+# mention it.
+kept="$(printf '%s\n' "$out" | sed -n 's/^apply: removed \(.*\) — .*backup alongside)$/\1/p')"
+undone="$(printf '%s\n' "$out" | grep '^apply: could not ')"
+
 frag=""; notes=""
 add_frag() { frag="${frag:+$frag · }$1"; }
 add_note() { notes="${notes}$1
@@ -121,12 +127,24 @@ TAKEN
   fi
 fi
 
+if [ -n "$kept" ]; then
+  add_note "NOTE — the text of these removed copies differed from the plugin's, so each was kept beside the original path as <name>.bak.<time>. Tell the user, since that backup may be the only copy of the text:
+$kept"
+fi
+
+if [ -n "$undone" ]; then
+  add_frag "styles: NOT UPDATED"
+  add_note "ACTION — a shared style change was not applied, because a file could not be backed up, written, or removed. Nothing was lost, and it is tried again at every session start. $(printf '%s\n' "$undone" | grep -c .) in all, the first four here, with the first error:
+$(printf '%s\n' "$undone" | head -4)
+$(printf '%s\n' "$out" | grep -m1 -E '^(cp|mv|rm|mkdir|cat|chmod|mc_put): |apply\.sh: line [0-9]+: ')"
+fi
+
 # rc 3 = applied what it could and refused something. A refusal never resolves itself.
 if [ "$rc" -eq 3 ]; then
   add_frag "styles: REFUSED"
   add_note "ACTION — apply.sh refused part of the shared styles here, so this machine is not converging and will not start on its own. Reason follows. If the local copy is the better one, publish it with the machine-config skill's scripts/apply.sh --promote <name> and commit; if the shared one is, take it with scripts/apply.sh --force, which backs the local copy up first. Do not pick for the user:
 $(printf '%s\n' "$out" | grep REFUSING | head -4)"
-elif [ "$rc" -ne 0 ]; then
+elif [ "$rc" -ne 0 ] && [ "$rc" -ne 4 ]; then   # 4 = the note above
   add_frag "styles: apply FAILED"
   add_note "ACTION — the session-start style apply exited $rc, so shared styles are not being installed on this machine. Output follows:
 $(printf '%s\n' "$out" | head -4)"

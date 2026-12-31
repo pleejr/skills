@@ -46,7 +46,7 @@ done
 command -v python3 >/dev/null 2>&1 || { echo "remote-marketplaces: python3 not found; skipped" >&2; exit 0; }
 
 python3 - "$CFG" "$repos" "$mode" <<'PY'
-import json, os, re, subprocess, sys
+import json, os, re, shutil, subprocess, sys
 cfg, repos, mode = sys.argv[1], sys.argv[2], sys.argv[3]
 sp = os.path.join(cfg, "settings.json")
 kp = os.path.join(cfg, "plugins", "known_marketplaces.json")
@@ -98,12 +98,23 @@ if mode == "check": sys.exit(1)
 if mode == "dry": sys.exit(0)
 
 def dump(p, obj):
-    with open(p, "w") as f: f.write(json.dumps(obj, indent=2, ensure_ascii=False) + "\n")
+    # Beside the file and renamed over it, so that a full disk cannot leave it cut off.
+    p = os.path.realpath(p); tmp = f"{p}.tmp.{os.getpid()}"
+    try:
+        if not os.access(p, os.W_OK): raise PermissionError(13, "it is read-only")
+        # Private from the start: settings.json can be, and gets its own mode only afterwards.
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f: f.write(json.dumps(obj, indent=2, ensure_ascii=False) + "\n")
+        shutil.copymode(p, tmp)
+        os.replace(tmp, p)
+    except (OSError, ValueError) as e:
+        try: os.remove(tmp)
+        except OSError: pass
+        sys.exit(f"remote-marketplaces: could not write {p}: {e}")
 
 for name, new in changes.items():
     settings["extraKnownMarketplaces"][name]["source"] = new
     settings["extraKnownMarketplaces"][name]["autoUpdate"] = True
-dump(sp, settings)
+# settings.json goes last: it is what a second run reads to see that there is work left.
 if isinstance(known, dict):
     touched = False
     for name, new in changes.items():
@@ -113,6 +124,7 @@ if isinstance(known, dict):
             known[name]["autoUpdate"] = True
             touched = True
     if touched: dump(kp, known)
+dump(sp, settings)
 print("remote-marketplaces: now fetch each from its remote (a script may not run claude):")
 for name in changes: print(f"  claude plugin marketplace update {name}")
 PY
