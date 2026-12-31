@@ -225,9 +225,13 @@ def main():
             repo = os.path.join(DATA, "mirrors", safe(mkt) + ".git")
             latest = (git("-C", repo, "rev-parse", "-q", "--verify", "refs/pu/latest") or "").strip() \
                 if os.path.isdir(repo) else ""
+        err = failed.get(mkt) or state.get(mkt, {}).get("error")
         if not latest:
-            unchecked[mkt] = failed.get(mkt) or state.get(mkt, {}).get("error") or "never looked up"
+            unchecked[mkt] = err or "never looked up"
             continue
+        if err:
+            # An earlier copy can still prove a plugin outdated, but never that it is current.
+            unchecked[mkt] = f"{err}; compared with an earlier copy"
         catalog = show_json(repo, latest, ".claude-plugin/marketplace.json") or {}
         entries = {p.get("name"): p for p in catalog.get("plugins", []) if isinstance(p, dict)}
         mkt_cmds = []
@@ -275,6 +279,10 @@ def main():
                     due = ("--refresh" in sys.argv or now >= stamp + interval
                            or epoch(rec.get("lastUpdated", "")) > stamp)
                     ver, why = external(ident, psrc, state, due)
+                    if due:
+                        state["ext:" + ident]["error"] = why
+                    elif st.get("error"):  # sessions inside the interval repeat the real reason
+                        ver, why = None, st["error"]
                     if not ver:
                         unchecked[ident] = why
                         continue
@@ -287,7 +295,7 @@ def main():
             if new:
                 outdated.append(f"{ident} {inst} → {new}")
                 mkt_cmds.append(upd)
-            else:
+            elif not err:
                 current += 1
         st = state.get(mkt, {})
         if src.get("source") == "directory" and st.get("upstream"):
@@ -301,7 +309,9 @@ def main():
                 mkt_cmds.insert(0, f"claude plugin marketplace update {mkt}")
             cmds += list(dict.fromkeys(mkt_cmds))
 
-    stamps = [float(state.get(m, {}).get("stamp", 0)) for m in by_mkt if state.get(m, {}).get("stamp")]
+    # A failed lookup is stamped too, to hold off the next try. It says nothing about freshness.
+    stamps = [float(state[m]["stamp"]) for m in by_mkt
+              if state.get(m, {}).get("stamp") and not state[m].get("error")]
     ago = ""
     if stamps:
         age = int(now - min(stamps))

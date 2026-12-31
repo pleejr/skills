@@ -1,7 +1,7 @@
 ---
 name: check-plugin-updates
 description: This skill should be used to report which installed Claude Code plugins are behind their marketplace's latest release, and to update them once the user agrees — after the session-start "plugins: N outdated" banner, or on request. Lists each outdated plugin with its installed and latest version, runs the exact update commands the check printed only after a yes, then tells the user to run /reload-plugins or start a new session. Covers every marketplace: GitHub, git, and local clones, including a clone that is behind its own remote. Triggers: "are my plugins up to date", "check for plugin updates", "which plugins are outdated", "update my plugins", "update them", "the banner says plugins are outdated", "refresh the plugin check", "/plugin-updates". Distinct from `/plugin` (Claude Code's own install and marketplace screen) and from wiki-engine's `update` skill, which records the engine release in a vault and still follows an engine update. NOT for installing a new plugin, adding a marketplace, or writing one.
-version: 2.0.0
+version: 2.0.1
 summary: Show which installed plugins are behind their marketplace's latest release, update them once the user agrees, and say how to load the new versions.
 ---
 
@@ -43,7 +43,9 @@ The lookup never asks for a password or opens a keychain prompt. A private GitHu
 
 A source type that `is not checked` can only be looked up by hand, at its own address.
 
-**A failed lookup can also hide.** If an earlier copy of the marketplace is on disk, the check compares with that and shows no failure. When a release is expected and not shown, look for an `error` beside the marketplace's name in `state.json`, in the `plugin-updates` folder of the config directory, right after a run with `--refresh`. For a local clone, an entry with no `upstream` means that nothing was looked up. A plain `git ls-remote` proves nothing, since it can sign in where the check does not.
+**`compared with an earlier copy`** means that the lookup failed, and an older copy of the marketplace was on disk. The outdated plugins it names are real, but there may be more. None of that marketplace's other plugins are counted as current.
+
+**A local clone with no upstream is never looked up, and the check does not say so.** When a release is expected and not shown, look at its entry in `state.json`, in the `plugin-updates` folder of the config directory: no `upstream` there means that nothing was looked up. A plain `git ls-remote` proves nothing, since it can sign in where the check does not.
 
 ## Settings
 

@@ -177,6 +177,28 @@ out="$(run | msg)"
 if printf '%s' "$out" | grep -q 'mk (lookup failed)'; then ck 0 "a failed lookup's reason is kept inside the interval"; else ck 1 "reason lost inside the interval: $out"; fi
 mv "$GH.off" "$GH"
 
+# 7e — a lookup that fails while an EARLIER copy is on disk is "not checked" too, both in that
+# run and inside the interval. It used to read "current (looked up just now)".
+rm -rf "$DATA"; mkdir -p "$DATA"; installed 1.1.0 "$S1" 2.2.0 "$D0"
+out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
+if ! printf '%s' "$out" | grep -q 'not checked'; then ck 0 "CONTROL: with every marketplace reachable, nothing is unchecked"; else ck 1 "fixture unreachable: $out"; fi
+base="$(printf '%s' "$out" | sed -n 's/.*[ :]\([0-9][0-9]*\) current.*/\1/p' | head -1)"
+mv "$GH" "$GH.off"
+for when in "in the run that failed" "inside the interval"; do
+  if [ "$when" = "inside the interval" ]; then out="$(run | msg)"; else out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"; fi
+  if printf '%s' "$out" | grep -q 'not checked:.*mk (lookup failed'; then ck 0 "a failed lookup over an earlier copy is not checked, $when"; else ck 1 "failure hidden $when: $out"; fi
+  if printf '%s' "$out" | grep -q 'not checked:.*cg@ext (lookup failed'; then ck 0 "so is an external plugin's, $when"; else ck 1 "external failure hidden $when: $out"; fi
+  if [ "$(printf '%s' "$out" | sed -n 's/.*[ :]\([0-9][0-9]*\) current.*/\1/p' | head -1)" -lt "$base" ]; then ck 0 "its plugins are not counted as current, $when"; else ck 1 "counted as current $when: $out"; fi
+done
+# CONTROL: what the earlier copy already proves outdated is still named.
+installed 1.0.0 "$S0" 2.1.0 "$D0"
+out="$(run | msg)"
+if printf '%s' "$out" | grep -q 'ver@mk 1.0.0 → 1.1.0'; then ck 0 "CONTROL: an update known from the earlier copy is still named"; else ck 1 "known update dropped: $out"; fi
+mv "$GH.off" "$GH"
+out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
+if ! printf '%s' "$out" | grep -q 'not checked'; then ck 0 "the next good lookup clears it"; else ck 1 "failure stuck: $out"; fi
+installed 1.1.0 "$S1" 2.2.0 "$D0"
+
 # 7d — a GitHub source HTTPS cannot reach (private, no credential helper) is fetched over SSH.
 # Found live: a private marketplace read `not checked: pleejr-ww (lookup failed)` every session.
 # 7 above is the control: with no SSH route either, the same marketplace is still not checked.
