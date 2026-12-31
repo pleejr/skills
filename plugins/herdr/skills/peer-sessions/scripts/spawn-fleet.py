@@ -233,31 +233,40 @@ def trusted_directories():
     }
 
 
+def repository_root(directory):
+    """The folder that trust is kept for in a repository, None outside one, "" if git cannot say."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    answers = []
+    for question in ("--show-toplevel", "--git-common-dir"):
+        try:
+            answer = subprocess.run(["git", "-C", directory, "rev-parse", question],
+                                    capture_output=True, text=True, env={**env, "LC_ALL": "C"})
+        except OSError:
+            return ""
+        if answer.returncode != 0:
+            return None if "not a git repository (or any" in answer.stderr else ""
+        answers.append(os.path.realpath(os.path.join(directory, answer.stdout.rstrip("\n"))))
+    top, common = answers
+    # A worktree uses the main checkout. A submodule keeps its git directory inside its
+    # parent's, so there the root is its own.
+    return os.path.dirname(common) if os.path.basename(common) == ".git" else top
+
+
 def is_trusted(directory, trusted):
     """Whether claude starts in directory without the folder-trust prompt.
 
     In a repository, trust is kept for the root of the main checkout, and covers
     its subdirectories and worktrees. Elsewhere it covers the subdirectories. A
-    repository nested in a trusted folder needs its own answer.
+    repository nested in a trusted folder needs its own answer. In doubt this says
+    no, since a warning too many costs less than a peer that stops unseen.
     """
     trusted = {os.path.realpath(path) for path in trusted}
     directory = os.path.realpath(directory)
-    if directory in trusted:
-        return True
-    try:
-        answer = subprocess.run(
-            ["git", "-C", directory, "rev-parse", "--path-format=absolute",
-             "--show-toplevel", "--git-common-dir"],
-            capture_output=True, text=True,
-        )
-    except OSError:
-        return False
-    if answer.returncode == 0:
-        top, common = answer.stdout.splitlines()
-        # A submodule keeps its git directory inside its parent's, so use its own root.
-        root = os.path.dirname(common) if os.path.basename(common) == ".git" else top
-        return os.path.realpath(root) in trusted
-    return any(str(parent) in trusted for parent in pathlib.Path(directory).parents)
+    root = repository_root(directory)
+    if root is None:
+        return any(str(place) in trusted
+                   for place in (pathlib.Path(directory), *pathlib.Path(directory).parents))
+    return root in trusted
 
 
 def warn_untrusted(specs):

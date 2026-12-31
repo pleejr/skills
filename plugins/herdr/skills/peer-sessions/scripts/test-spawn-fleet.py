@@ -35,15 +35,21 @@ for root in (repo, repo / "nested", plain / "clone"):
     git("init", "-q", cwd=root)
 git("commit", "-q", "--allow-empty", "-m", "x", cwd=repo)
 git("worktree", "add", "-q", str(work / "tree"), cwd=repo)
-trusted = {str(repo), str(plain)}
+git("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", str(repo), "module", cwd=plain / "clone")
+(plain / "clone" / "module" / "deep").mkdir()
+git("init", "-q", "--bare", str(plain / "bare.git"), cwd=plain)
+trusted = {str(repo), str(plain), str(plain / "clone" / "module")}
+os.environ["GIT_DIR"] = str(repo / ".git")  # as in a git hook; it must not be taken for the answer
 trust = {place: fleet.is_trusted(str(work / place), trusted)
-         for place in ("repo", "repo/sub", "tree", "repo/nested", "plain/sub", "plain/clone", ".")}
+         for place in ("repo", "repo/sub", "tree", "repo/nested", "plain/sub", "plain/clone", "plain/clone/module/deep", "plain/bare.git", ".")}
 
 failed = False
 for name, ok in {
     "a repository's subfolder and worktree share its trust": trust["repo"] and trust["repo/sub"] and trust["tree"],
     "a subfolder outside a repository shares it too": trust["plain/sub"],
     "a nested repository does not": not trust["repo/nested"] and not trust["plain/clone"],
+    "a trusted submodule covers its own subfolder": trust["plain/clone/module/deep"],
+    "a folder that git cannot place is not trusted through its parent": not trust["plain/bare.git"],
     "a parent of a trusted folder does not": not trust["."],
     "one missing pid is named, with its pane": "beta: no pid" in teardown(111, None)
     and "--pane wE:p5" in teardown(111, None),
