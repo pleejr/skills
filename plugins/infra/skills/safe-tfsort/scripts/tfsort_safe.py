@@ -87,7 +87,8 @@ def parse_units(text):
     Split a .tf file into ordered units.
 
     Returns (header, units, trailer) where:
-      header  : list[str] trivia (comments/blanks) before the first sortable block
+      header  : list[str] trivia (comments/blanks) before the first sortable block,
+                except the comment directly attached to it
       units   : list of {'kind','name','lead':list[str],'body':list[str]}
                 'lead' is the contiguous trivia between the previous block and this one
       trailer : list[str] trivia after the last block
@@ -100,14 +101,17 @@ def parse_units(text):
     i = 0
     pending = []
     units = []
-    header = None  # trivia before the first sortable block; pinned at top, never re-attached
+    header = None  # what precedes the first block and is not its own comment; pinned at top
     while i < len(lines):
         m = BLOCK_START.match(lines[i])
         if m:
             if header is None:
-                # the first block's leading trivia is the file header; it stays at top
-                header = pending
-                lead = []
+                # the comment touching the first block is its own; whatever comes
+                # before the last blank line is the file header, which stays at top
+                cut = len(pending)
+                while cut > 0 and pending[cut - 1].strip() != "":
+                    cut -= 1
+                header, lead = pending[:cut], pending[cut:]
             else:
                 lead = pending
             # capture the block body up to its matching closing brace

@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Checks tfsort_safe.py against a stub that behaves like the tfsort versions that
+# dropped comments: it sorts the blocks and prints no comment at all.
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+fail=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+
+cat >"$work/stub" <<'PY'
+#!/usr/bin/env python3
+import re, sys
+text = open(sys.argv[1]).read()
+blocks = re.findall(r'(?ms)^(?:variable|output) "[^"]+" \{.*?^\}$', text)
+open(sys.argv[1], "w").write("\n\n".join(sorted(blocks)) + "\n")
+PY
+chmod +x "$work/stub"
+
+cat >"$work/v.tf" <<'TF'
+# File header.
+
+# Zebra is the stripe count.
+variable "zebra" {
+  type = number
+}
+
+# variable "old" {
+#   type = string
+# }
+
+# Alpha is first.
+variable "alpha" {
+  type = string
+}
+TF
+cp "$work/v.tf" "$work/orig"
+run() { python3 "$here/tfsort_safe.py" --tfsort-bin "$work/stub" "$@"; }
+
+out="$(run --dry-run "$work/v.tf")"
+check "dry run reports restored" '[[ $out == *restored* ]]'
+check "dry run writes nothing" 'cmp -s "$work/v.tf" "$work/orig"'
+run "$work/v.tf" >/dev/null
+check "no line is lost" '[ "$(grep -v "^$" "$work/v.tf" | sort)" = "$(grep -v "^$" "$work/orig" | sort)" ]'
+check "alpha comes first" '[ "$(grep -n "^variable" "$work/v.tf" | head -1 | cut -d: -f2-)" = "variable \"alpha\" {" ]'
+check "file header stays at the top" '[ "$(head -1 "$work/v.tf")" = "# File header." ]'
+check "first block keeps its own comment" 'grep -B1 "^variable \"zebra\"" "$work/v.tf" | grep -q "Zebra is the stripe count"'
+exit "$fail"
