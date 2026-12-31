@@ -163,7 +163,7 @@ function drawCard() {
       close.title = drafted ? 'Send or clear your answer first' : ''
     }
     buttons.forEach((b, i) => b.setAttribute('aria-pressed', draft.pick === i))
-    box.readOnly = busy  // What is typed during a send would be cleared with the draft.
+    box.readOnly = busy === current  // What is typed during a send would be cleared with the draft.
     send.disabled = busy || !find() || !drafted
   }
   choices.forEach((o, i) => {
@@ -214,7 +214,7 @@ async function submit() {
 async function deliver(part, body, success) {
   const c = find(), sentFrom = current
   if (busy || !c) return
-  busy = true
+  busy = sentFrom  // The card being sent. Only one send runs at a time.
   notice = {text: part === 'answer' ? 'Sending' : CLOSING[body.step].doing}
   status()
   refresh()

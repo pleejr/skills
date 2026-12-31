@@ -265,6 +265,7 @@ class Answering(Case):
             self.assertEqual(self.distillable(text), "exit", text)
         for text in ("NOT SAFE TO CLOSE — 1 outstanding:", "It ends with `SAFE TO CLOSE` when done.",
                      "It printed:\n```\nSAFE TO CLOSE — distilled 2\n```\nStill to do: push.",
+                     "**SAFE TO CLOSE**\n\n- PR #12 needs a merge.", "SAFE TO CLOSE - only after #12",
                      "SAFE TO CLOSE: I stopped SER-1, and the ticket is back in To Do.",
                      "> SAFE TO CLOSE — distilled 2\n\n3 PRs are open.", "- SAFE TO CLOSE - only after #12",
                      "SAFE TO CLOSE — was the old verdict.\nNOT SAFE TO CLOSE — 1 outstanding"):

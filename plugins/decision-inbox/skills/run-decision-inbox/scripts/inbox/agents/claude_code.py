@@ -13,7 +13,7 @@ HARNESS = re.compile(r"\s*<(?:command-|local-command-|bash-|task-notification|sy
 COMMAND = re.compile(r"<command-name>(.*?)</command-name>(?:\s*<command-args>(.*?)</command-args>)?", re.S)
 # The verdict that ends wiki-engine's distill skill, in that skill's own form. Sessions that only
 # paused write "SAFE TO CLOSE:", and a quoted, listed, or fenced verdict is about another session.
-DISTILLED = re.compile(r"^(?:\*\*)?SAFE TO CLOSE(?:\*\*)?\s*[—–-]", re.M)
+DISTILLED = re.compile(r"^(?:\*\*)?SAFE TO CLOSE(?:\*\*)?[ \t]*—", re.M)
 NOT_DISTILLED = re.compile(r"^[\s*>`-]*NOT SAFE TO CLOSE\b", re.M)
 PASTED = re.compile(r"</?pasted_content[^>]*>")
 

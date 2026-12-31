@@ -117,7 +117,7 @@ class Board:
         deadline = time.monotonic() + self.confirm_seconds
         while time.monotonic() < deadline:
             try:
-                if session.native_id not in {s.native_id for s in self.host.sessions()}:
+                if (session.id, session.native_id) not in {(s.id, s.native_id) for s in self.host.sessions()}:
                     return True
             except HostError:
                 pass  # An unreadable list proves nothing.
