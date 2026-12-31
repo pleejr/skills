@@ -27,6 +27,7 @@ import datetime
 import json
 import math
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -128,6 +129,8 @@ def lookup(name, src, state):
     urls = remote_urls(src)
     if src.get("source") == "damaged":
         return "damaged entry in known_marketplaces.json"
+    if src.get("source") == "unlisted":
+        return "not in known_marketplaces.json"
     if not urls:
         return f"source type {src.get('source')!r} is not checked"
     mirror = os.path.join(DATA, "mirrors", safe(name) + ".git")
@@ -182,6 +185,11 @@ def show_json(repo, rev, path):
     except (ValueError, RecursionError):
         return None
     return found if isinstance(found, dict) else None
+
+
+def in_tree(repo, rev, path):
+    """Whether the path is in the commit, as a folder, a submodule, or a symlink."""
+    return bool((git("-C", repo, "ls-tree", "--full-tree", rev, "--", path) or "").strip())
 
 
 class Damaged(Exception):
@@ -240,6 +248,8 @@ def main():
     state = {k: v for k, v in state.items() if intact(v)} if isinstance(state, dict) else {}
 
     def source(mkt):
+        if mkt not in known:
+            return {"source": "unlisted"}
         entry = known.get(mkt)
         src = entry.get("source") if isinstance(entry, dict) else None
         ok = isinstance(src, dict) and all(
@@ -282,7 +292,7 @@ def main():
                 state[mkt].pop("error", None)
     current, outdated, notes, cmds, unchecked = [], [], [], [], {}
 
-    def compare(name, rec, ident, mkt, repo, latest, entries, damaged, err, mkt_cmds):
+    def compare(name, rec, ident, mkt, repo, latest, entries, root, damaged, err, mkt_cmds):
         """Sort one installed plugin into current, outdated, dropped, or not checked."""
         scope = rec.get("scope", "user")
         upd = f"claude plugin update {ident}" + ("" if scope == "user" else f" --scope {scope}")
@@ -302,12 +312,15 @@ def main():
         psrc = entry.get("source")
         new = why = None
         if isinstance(psrc, str):
-            path = (psrc[2:] if psrc.startswith("./") else psrc).strip("/")
+            path = posixpath.normpath(psrc)
+            if root and not psrc.startswith("."):  # a bare name resolves under metadata.pluginRoot
+                under = posixpath.normpath(f"{root}/{psrc}")
+                path = under if in_tree(repo, latest, under) else path
             path = "" if path == "." else path  # "" is the repository root
-            # A path that names nothing never differs between two commits, so it would read current.
-            if path and (git("-C", repo, "cat-file", "-t", f"{latest}:{path}") or "").strip() != "tree":
-                raise Damaged(f"no folder {path} in the marketplace")
             ver = manifest_version(repo, latest, path) or version_of(entry, "the catalog")
+            if not ver and path and not in_tree(repo, latest, path):
+                # What is not there never differs between two commits, so it would read current.
+                raise Damaged(f"no folder {path} in the marketplace")
             if ver:
                 new = None if str(ver) == inst else str(ver)
             else:
@@ -369,6 +382,9 @@ def main():
             unchecked[mkt] = err + EARLIER
         catalog = show_json(repo, latest, ".claude-plugin/marketplace.json")
         listed = catalog.get("plugins") if catalog else None
+        meta = catalog.get("metadata") if catalog else None
+        root = meta.get("pluginRoot") if isinstance(meta, dict) else None
+        root = root if isinstance(root, str) else ""
         if not isinstance(listed, list):  # says nothing about what was dropped; a pull may fix it
             unchecked[mkt] = f"{err}; no readable catalog in the earlier copy" if err else "no readable catalog"
             listed, plugins = [], []
@@ -378,7 +394,7 @@ def main():
         for name, rec in plugins:
             ident = f"{name}@{mkt}"
             try:
-                compare(name, rec, ident, mkt, repo, latest, entries, damaged, err, mkt_cmds)
+                compare(name, rec, ident, mkt, repo, latest, entries, root, damaged, err, mkt_cmds)
             except Exception as e:  # one bad entry must not silence the rest
                 unchecked[ident] = unreadable(e)
         st = state.get(mkt, {})

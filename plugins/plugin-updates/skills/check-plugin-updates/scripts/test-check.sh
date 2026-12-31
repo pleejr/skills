@@ -261,9 +261,16 @@ printf '%s\n' "$mf" > "$M/plugins/ver/.claude-plugin/plugin.json"
 bad "a damaged plugin.json is not checked, never outdated: '$mf'" '{"name":"mk","plugins":[{"name":"ver","source":"./plugins/ver"},{"name":"unv","source":"./plugins/unv"},{"name":"gone","source":"./plugins/other"}]}' 'ver@mk (damaged '
 if printf '%s' "$out" | grep -q 'ver@mk .*→'; then ck 1 "offered as an update: $out"; else ck 0 "and is not offered as an update"; fi
 done
-bad "a plugin whose folder is missing is not checked, never current" '{"name":"mk","metadata":{"pluginRoot":"./plugins"},"plugins":[{"name":"ver","source":"ver"},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk (no folder ver in the marketplace)'
+bad "a plugin whose folder is missing is not checked, never current" '{"name":"mk","plugins":[{"name":"ver","source":"./plugins/typo"},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk (no folder plugins/typo in the marketplace)'
 manifest "$M/plugins/ver" ver 1.1.0; printf '\xef\xbb\xbf%s' "$(cat "$M/plugins/ver/.claude-plugin/plugin.json")" > "$M/plugins/ver/.claude-plugin/plugin.json"
 bad "a plugin.json that starts with a byte-order mark is read" '{"name":"mk","plugins":[{"name":"ver","source":"./plugins/ver"},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk 1.0.0 → 1.1.0'
+bad "a bare name resolves under metadata.pluginRoot" '{"name":"mk","metadata":{"pluginRoot":"./plugins"},"plugins":[{"name":"ver","source":"ver"},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk 1.0.0 → 1.1.0'
+bad "and a path from the repository root still works beside it" '{"name":"mk","metadata":{"pluginRoot":"./plugins"},"plugins":[{"name":"ver","source":"plugins//ver/"},{"name":"unv","source":"unv"}]}' 'ver@mk 1.0.0 → 1.1.0'
+bad "a version in the catalog needs no folder to compare" '{"name":"mk","plugins":[{"name":"ver","version":"1.2.0","source":"./plugins/typo"},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk 1.0.0 → 1.2.0'
+ln -s ver "$M/plugins/link"
+bad "a folder that is a symlink is not called missing" '{"name":"mk","plugins":[{"name":"ver","source":"./plugins/link"},{"name":"unv","source":"./plugins/unv"}]}' 'plugins: '
+if printf '%s' "$out" | grep -q 'no folder'; then ck 1 "symlink called missing: $out"; else ck 0 "and says nothing about a folder"; fi
+rm "$M/plugins/link"
 bad "a catalog nested too deep to read is not checked" "$(printf '[%.0s' $(seq 200000))" 'mk (no readable catalog)'
 bad "a damaged version in the catalog is not checked" '{"name":"mk","plugins":[{"name":"ver","version":["1"],"source":{"source":"github","repo":"x/cg"}},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk (damaged version'
 for en in '{"nmae":"ver"}' '"ver"' '{"name":["ver"]}'; do
@@ -304,6 +311,12 @@ cp "$G/plugins/known_marketplaces.json" "$T/known.bad"
 sed -i.bak 's|"directory","path":"[^"]*"|"directory","path":5|' "$G/plugins/known_marketplaces.json"
 out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
 if printf '%s' "$out" | grep -q 'ver@mk 1.0.0 → 1.1.0' && printf '%s' "$out" | grep -q 'dir (damaged entry in known_marketplaces.json)'; then ck 0 "a damaged marketplace source does not stop the others"; else ck 1 "known: $out $(tail -1 "$T/err")"; fi
+python3 - "$G/plugins/known_marketplaces.json" <<'P'
+import json,sys
+d=json.load(open(sys.argv[1])); del d["dir"]; json.dump(d,open(sys.argv[1],"w"))
+P
+out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
+if printf '%s' "$out" | grep -q 'dir (not in known_marketplaces.json)'; then ck 0 "a marketplace that is no longer listed says so"; else ck 1 "unlisted: $out"; fi
 cp "$T/known.bad" "$G/plugins/known_marketplaces.json"; rm -f "$G/plugins/known_marketplaces.json.bak"
 echo x > "$T/notadir"
 out="$(CLAUDE_PLUGIN_DATA="$T/notadir" run | msg)"

@@ -125,7 +125,7 @@ case "$arc" in
   *)
     add_frag "configs: prefs REFUSED"
     add_note "ACTION — apply.sh is refusing shared settings here, so this machine is not converging and will not start on its own. Reason follows:
-$(printf '%s\n' "$aout" | grep REFUSING | head -4)"
+$(if [ "$arc" -eq 3 ]; then printf '%s\n' "$aout" | grep REFUSING; else printf '%s\n' "$aout"; fi | head -4)"
     ;;
 esac
 

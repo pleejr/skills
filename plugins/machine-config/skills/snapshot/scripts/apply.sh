@@ -163,24 +163,39 @@ mc_forget() { # <name> — drop this name's row
   awk -v n="$1" '$2 != n' "$manifest" > "$tmp" 2>/dev/null && mv -f "$tmp" "$manifest"
 }
 
-# Every overwrite and removal below goes through these, and one that cannot be done is reported
-# as not done: "could not ..." on stderr, the old file untouched, and exit 4 at the end.
+# Every overwrite and removal on this machine goes through these (--promote writes to a store,
+# where git keeps the old text). One that cannot be done is reported as not done: "could not ..."
+# on stderr, the old file untouched, and exit 4 at the end.
 failed=0
 could_not() { echo "apply: could not $1; left as it was" >&2; failed=1; }
-back_up() { # <file> — keep a copy beside it, never on top of an earlier one
-  local base n=0 bak
+bak=""
+back_up() { # <file> — keep a copy beside it as $bak, never on top of an earlier one
+  local base n=0
   base="$1.bak.$(date +%Y%m%d%H%M%S)"; bak="$base"
   while [ -e "$bak" ]; do n=$((n+1)); bak="$base-$n"; done
-  cp "$1" "$bak" || { rm -f "$bak"; return 1; }
+  cp "$1" "$bak" || { rm -f "$bak"; bak=""; return 1; }
 }
-put() { # <file> — replace it with stdin, whole or not at all; its mode and a symlink survive
-  local tmp="$1.tmp.$$" ok=1
-  { [ ! -e "$1" ] || cp -p "$1" "$tmp"; } && cat > "$tmp" || ok=0
-  if [ "$ok" -eq 1 ]; then
-    if [ -L "$1" ]; then cat "$tmp" > "$1" || ok=0; else mv -f "$tmp" "$1" || ok=0; fi
+# The file that a backup was made for is still whole, so the backup holds nothing new. Without
+# this, a write that keeps failing would leave one more at every session start.
+drop_backup() { [ -z "$bak" ] || rm -f "$bak"; bak=""; }
+put() { # <file> — replace it with stdin, whole or not at all, keeping its mode
+  # Written beside the file and renamed over it. A symlink stays: its target is replaced. A
+  # second hard link to the file keeps the old text.
+  local f="$1" l tmp mode="" ok=1
+  while [ -L "$f" ]; do
+    l="$(readlink "$f")" || return 1
+    case "$l" in /*) f="$l" ;; *) f="$(dirname "$f")/$l" ;; esac
+  done
+  tmp="$f.tmp.$$"
+  if [ -e "$f" ]; then
+    mode="$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f" 2>/dev/null)"
+    [ -n "$mode" ] || return 1
+    ( umask 077; cat > "$tmp" ) && chmod "$mode" "$tmp" || ok=0
+  else
+    cat > "$tmp" || ok=0
   fi
-  rm -f "$tmp"
-  [ "$ok" -eq 1 ]
+  [ "$ok" -eq 1 ] && { mv -f "$tmp" "$f" || ok=0; }
+  [ "$ok" -eq 1 ] || { rm -f "$tmp"; return 1; }
 }
 
 # The stores, most-local first, and the paths within them.
@@ -317,7 +332,8 @@ drift=0
 if [ -n "$repo" ] && [ "$do_settings" -eq 1 ]; then
   command -v jq >/dev/null 2>&1 || { echo "apply: jq is required" >&2; exit 2; }
   [ -f "$shared" ] || { echo "apply: no $shared" >&2; exit 2; }
-  jq empty "$shared" 2>/dev/null || { echo "apply: $shared is not valid JSON" >&2; exit 2; }
+  # `jq empty` accepts an empty file and a list, and merging either gives nothing at all.
+  jq -e 'type == "object"' "$shared" >/dev/null 2>&1 || { echo "apply: $shared is not a JSON object" >&2; exit 2; }
 
   DENY='["hooks","statusLine","permissions","autoMode","env"]'
 
@@ -332,10 +348,11 @@ if [ -n "$repo" ] && [ "$do_settings" -eq 1 ]; then
   safe_shared="$(jq --argjson d "$DENY" 'delpaths([$d[] | [.]])' "$shared")"
 
   [ -f "$settings" ] || echo '{}' > "$settings"
-  jq empty "$settings" 2>/dev/null || { echo "apply: $settings is not valid JSON — fix it first" >&2; exit 2; }
+  jq -e 'type == "object"' "$settings" >/dev/null 2>&1 || { echo "apply: $settings is not a JSON object — fix it first" >&2; exit 2; }
 
   # Shallow merge: shared wins for the keys it declares, everything else is untouched.
-  merged="$(jq -s '.[0] * .[1]' "$settings" <(printf '%s' "$safe_shared"))"
+  merged="$(jq -s '.[0] * .[1]' "$settings" <(printf '%s' "$safe_shared"))" && [ -n "$merged" ] \
+    || { echo "apply: could not merge $shared into $settings; nothing written" >&2; exit 2; }
 
   if [ "$merged" = "$(jq . "$settings")" ]; then
     echo "apply: settings in sync (no change)"
@@ -348,7 +365,7 @@ if [ -n "$repo" ] && [ "$do_settings" -eq 1 ]; then
       '$sh | to_entries[] | select(.value != ($cur[.key])) | "  \(.key): \($cur[.key] // "unset") -> \(.value)"' -r
     if [ "$check_only" -eq 0 ]; then
       if ! back_up "$settings"; then could_not "back up $settings"
-      elif ! printf '%s\n' "$merged" | put "$settings"; then could_not "write $settings"
+      elif ! printf '%s\n' "$merged" | put "$settings"; then drop_backup; could_not "write $settings"
       else echo "apply: merged shared prefs into $settings (backup alongside)"
       fi
     fi
@@ -452,7 +469,7 @@ while IFS="$(printf '\t')" read -r name src; do
     echo "apply: output style '$name' -> shared copy updated"
     if [ "$check_only" -eq 0 ]; then
       back_up "$dst" || { could_not "back up $dst"; continue; }
-      put "$dst" < "$src" || { could_not "write $dst"; continue; }
+      put "$dst" < "$src" || { drop_backup; could_not "write $dst"; continue; }
       mc_record "$name" "$src_sum"
       echo "apply: updated $dst (backup alongside)"
     fi
@@ -464,7 +481,7 @@ while IFS="$(printf '\t')" read -r name src; do
   drift=1
   if [ "$force" -eq 1 ]; then
     back_up "$dst" || { could_not "back up $dst"; continue; }
-    put "$dst" < "$src" || { could_not "write $dst"; continue; }
+    put "$dst" < "$src" || { drop_backup; could_not "write $dst"; continue; }
     mc_record "$name" "$src_sum"
     echo "apply: FORCED output style '$name' over a local copy this machine did not install (backup alongside)"
   else
@@ -508,12 +525,12 @@ if [ -n "$plugin_dir" ] && [ -f "$manifest" ] && [ -d "$styles_dst" ]; then
     else
       # Installed and unedited is not the same as "the plugin has this text": after a promote
       # that was undone in the store, this copy is the only one. Keep it when they differ.
-      kept=""
+      kept=""; bak=""
       if ! cmp -s "$dst" "$plugin_dir/$name"; then
         back_up "$dst" || { could_not "back up $dst"; continue; }
         kept=" (its text differed; backup alongside)"
       fi
-      rm -f "$dst" || { could_not "remove $dst"; continue; }
+      rm -f "$dst" || { drop_backup; could_not "remove $dst"; continue; }
       mc_forget "$name"
       echo "apply: removed $dst — the $MC_STYLES_PLUGIN plugin ships it as '$new_name'$kept"
     fi

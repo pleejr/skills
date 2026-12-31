@@ -483,6 +483,10 @@ printf '%s' "$saout" | grep -q 'could not back up .*Promoted.md'; ck $? "session
 printf '%s' "$saout" | grep -q '1 in all' && printf '%s' "$saout" | grep -q '^cp: disk says no'; ck $? "session-apply: with the count and the real error"
 run --check --styles-only
 ! ls "$DST"/Promoted.md.bak.* >/dev/null 2>&1; ck $? "takeover: --check makes no backup"
+mkdir -p "$T/norm"; printf '#!/bin/sh\ncase "$*" in *.md) echo "rm: disk says no" >&2; exit 1 ;; esac\nexec /bin/rm "$@"\n' > "$T/norm/rm"; chmod +x "$T/norm/rm"
+PATH="$T/norm:$PATH" run --styles-only
+[ "$rc" -eq 4 ] && printf '%s' "$out" | grep -q 'could not remove .*Promoted.md' && ! printf '%s' "$out" | grep -q 'removed .*Promoted.md'; ck $? "takeover: a removal that fails is not called one"
+grep -q ' Promoted.md$' "$MAN" && ! ls "$DST"/Promoted.md.bak.* >/dev/null 2>&1; ck $? "takeover: and is tried again, without a backup each time"
 run --styles-only
 [ ! -e "$DST/Promoted.md" ]; ck $? "takeover: a managed copy that differs from the plugin's is removed"
 cat "$DST"/Promoted.md.bak.* 2>/dev/null | cmp -s - "$T/promoted.orig"; ck $? "takeover: and its text is kept in a backup"
@@ -515,6 +519,12 @@ cmp -s "$DST/Writes.md" "$T/writes.orig"; ck $? "write fails: an update leaves t
 printf '%s' "$saout" | sed -n 1p | grep -q 'styles: NOT UPDATED' && ! printf '%s' "$saout" | grep -qE 'Writes.md (installed|updated)|apply FAILED'; ck $? "write fails: session start says so, once, and claims no update"
 printf '%s' "$saout" | grep -q '^mv: disk says no'; ck $? "write fails: with the real error"
 ! ls "$DST"/*.tmp.* >/dev/null 2>&1; ck $? "write fails: no temporary file is left"
+! ls "$DST"/Writes.md.bak.* >/dev/null 2>&1; ck $? "write fails: no backup piles up"
+style Refused 'Lives in /Users/someone/x.'; PATH="$T/nomv:$PATH" run --styles-only
+[ "$rc" -eq 3 ]; ck $? "write fails: a refusal in the same run still exits 3"
+rm -f "$MACHINE_CONFIG_REPO/shared/output-styles/Refused.md"
+printf '#!/bin/sh\nfor a; do l="$a"; done\nprintf half > "$l"\nexit 1\n' > "$T/nocp/cp"; PATH="$T/nocp:$PATH" run --styles-only
+[ "$rc" -eq 4 ] && ! ls "$DST"/Writes.md.bak.* >/dev/null 2>&1; ck $? "write fails: half a backup is not kept"
 run --styles-only; grep -q 'Second' "$DST/Writes.md"; ck $? "write fails: the next run updates it, not refused as a local edit"
 rm -f "$DST"/Writes.md.bak.*
 printf 'mine 1\n' > "$DST/Writes.md"; PATH="$T/clock:$PATH" run --styles-only --force
@@ -536,6 +546,12 @@ run --settings-only
 mv "$ST" "$T/st.real"; ln -s "$T/st.real" "$ST"
 printf '{"model":"opus","theme":"linked"}\n' > "$MACHINE_CONFIG_REPO/shared/settings.shared.json"; run --settings-only
 [ -L "$ST" ] && grep -q linked "$T/st.real"; ck $? "settings: a symlink is written through, not replaced"
+cp "$T/st.real" "$T/st.orig"
+for bad in '' '[]' 'null'; do
+  printf '%s' "$bad" > "$MACHINE_CONFIG_REPO/shared/settings.shared.json"; run --settings-only
+  [ "$rc" -eq 2 ] && cmp -s "$T/st.real" "$T/st.orig"; ck $? "settings: a shared file that is no object writes nothing: '$bad'"
+done
+sc; printf '%s' "$scout" | grep -q 'settings.shared.json is not a JSON object' && ! printf '%s' "$scout" | grep -q 'shared prefs to apply'; ck $? "session-check: gives that reason, and does not offer the apply"
 
 rm -rf "$T"
 [ "$fail" -eq 0 ] && echo "shared-output-styles: OK" || { echo "shared-output-styles: FAILURES above"; exit 1; }

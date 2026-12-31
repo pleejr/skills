@@ -136,7 +136,7 @@ if [ -n "$undone" ]; then
   add_frag "styles: NOT UPDATED"
   add_note "ACTION — a shared style change was not applied, because a file could not be backed up, written, or removed. Nothing was lost, and it is tried again at every session start. $(printf '%s\n' "$undone" | grep -c .) in all, the first four here, with the first error:
 $(printf '%s\n' "$undone" | head -4)
-$(printf '%s\n' "$out" | grep -m1 -E '^(cp|mv|rm|mkdir|cat): |: Permission denied|: No space left')"
+$(printf '%s\n' "$out" | grep -m1 -E '^(cp|mv|rm|mkdir|cat): |apply\.sh: line [0-9]+: ')"
 fi
 
 # rc 3 = applied what it could and refused something. A refusal never resolves itself.
