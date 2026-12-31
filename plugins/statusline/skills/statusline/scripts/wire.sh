@@ -9,6 +9,7 @@
 #
 # Options: --interval N (refreshInterval, default 1; 0 leaves it unset)
 #          --padding N  (statusLine.padding)
+#          On an entry that is already ours, `wire` changes only the options given.
 #          --settings PATH (default $CLAUDE_CONFIG_DIR/settings.json, else ~/.claude/settings.json)
 #
 # Why a script at all: Claude Code allows exactly ONE statusLine and a plugin
@@ -39,7 +40,7 @@ CFG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; case "$CFG" in "~/"*) CFG="$HOME/${CF
 SETTINGS="$CFG/settings.json"
 STATE="${CLAUDE_PLUGIN_DATA:-$CFG/statusline}"
 PREV="$STATE/previous-statusline.json"
-INTERVAL=1
+INTERVAL=""   # empty: not given
 PADDING=""
 
 mode="${1:-status}"; shift 2>/dev/null || true
@@ -67,7 +68,7 @@ write() {  # write <jq filter> [extra jq args...]
   backup="${SETTINGS}.bak-statusline-$(date +%Y%m%dT%H%M%S)"
   cp "$SETTINGS" "$backup" || return 1
   tmp="$(mktemp "${TMPDIR:-/tmp}/statusline-settings.XXXXXX")" || return 1
-  jq --arg cmd "$DESIRED" --arg iv "${INTERVAL:-1}" --arg pad "${PADDING:-0}" \
+  jq --arg cmd "$DESIRED" --arg iv "${INTERVAL:-0}" --arg pad "${PADDING:-0}" \
      "$@" "$filter" "$SETTINGS" > "$tmp" || { rm -f "$tmp"; return 1; }
   jq -e . "$tmp" >/dev/null 2>&1 || { rm -f "$tmp"; return 1; }
   cat "$tmp" > "$SETTINGS" && rm -f "$tmp"
@@ -85,16 +86,26 @@ case "$mode" in
     ;;
 
   wire)
-    if [ "$is_ours" = 1 ] && [ "$current" = "$DESIRED" ]; then
-      echo "statusline: already wired -> $DESIRED"; exit 0
-    fi
     if [ -n "$current" ] && [ "$is_ours" = 0 ]; then
       mkdir -p "$STATE" && jq '.statusLine' "$SETTINGS" > "$PREV" || true
       echo "statusline: replacing $current (saved for unwire)"
     fi
-    filter='.statusLine = {type: "command", command: $cmd}'
-    [ "${INTERVAL:-0}" != "0" ] && filter="$filter | .statusLine.refreshInterval = (\$iv|tonumber)"
+    if [ "$is_ours" = 1 ]; then
+      filter='.statusLine.type = "command" | .statusLine.command = $cmd'
+    else
+      filter='.statusLine = {type: "command", command: $cmd}'
+      INTERVAL="${INTERVAL:-1}"
+    fi
+    case "$INTERVAL" in
+      "") ;;
+      0)  filter="$filter | del(.statusLine.refreshInterval)" ;;
+      *)  filter="$filter | .statusLine.refreshInterval = (\$iv|tonumber)" ;;
+    esac
     [ -n "$PADDING" ]           && filter="$filter | .statusLine.padding = (\$pad|tonumber)"
+    if jq -e --arg cmd "$DESIRED" --arg iv "${INTERVAL:-0}" --arg pad "${PADDING:-0}" \
+         ". == ($filter)" "$SETTINGS" >/dev/null 2>&1; then
+      echo "statusline: already wired -> $DESIRED"; exit 0
+    fi
     write "$filter" \
       && echo "statusline: wired -> $DESIRED" \
       || { echo "wire.sh: write failed; settings unchanged" >&2; exit 1; }

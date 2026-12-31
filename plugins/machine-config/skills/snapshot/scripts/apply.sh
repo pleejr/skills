@@ -429,7 +429,7 @@ while IFS="$(printf '\t')" read -r name src; do
     drift=1
     echo "apply: output style '$name' -> shared copy updated"
     if [ "$check_only" -eq 0 ]; then
-      cp "$dst" "$dst.bak.$(date +%Y%m%d%H%M%S)"
+      cp "$dst" "$dst.bak.$(date +%Y%m%d%H%M%S)" || { echo "apply: could not back up $dst; left as it was" >&2; continue; }
       cp "$src" "$dst" && mc_record "$name" "$src_sum"
       echo "apply: updated $dst (backup alongside)"
     fi
@@ -440,7 +440,7 @@ while IFS="$(printf '\t')" read -r name src; do
   # style that predates the shared one under the same name. Never overwritten on its own.
   drift=1
   if [ "$force" -eq 1 ]; then
-    cp "$dst" "$dst.bak.$(date +%Y%m%d%H%M%S)"
+    cp "$dst" "$dst.bak.$(date +%Y%m%d%H%M%S)" || { echo "apply: could not back up $dst; left as it was" >&2; continue; }
     cp "$src" "$dst" && mc_record "$name" "$src_sum"
     echo "apply: FORCED output style '$name' over a local copy this machine did not install (backup alongside)"
   else
@@ -482,8 +482,15 @@ if [ -n "$plugin_dir" ] && [ -f "$manifest" ] && [ -d "$styles_dst" ]; then
     if [ "$check_only" -eq 1 ]; then
       echo "apply: output style '$name' -> would be removed; the $MC_STYLES_PLUGIN plugin ships it as '$new_name'"
     else
+      # Installed and unedited is not the same as "the plugin has this text": after a promote
+      # that was undone in the store, this copy is the only one. Keep it when they differ.
+      kept=""
+      if ! cmp -s "$dst" "$plugin_dir/$name"; then
+        cp "$dst" "$dst.bak.$(date +%Y%m%d%H%M%S)" || { echo "apply: could not back up $dst; left in place" >&2; continue; }
+        kept=" (its text differed; backup alongside)"
+      fi
       rm -f "$dst" && mc_forget "$name"
-      echo "apply: removed $dst — the $MC_STYLES_PLUGIN plugin ships it as '$new_name'"
+      echo "apply: removed $dst — the $MC_STYLES_PLUGIN plugin ships it as '$new_name'$kept"
     fi
     echo "apply:   a setting of \"outputStyle\": \"${old_name:-${name%.md}}\" must become \"$new_name\""
   done < "$manifest"

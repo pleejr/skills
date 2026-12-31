@@ -1,7 +1,7 @@
 ---
 name: snapshot
 description: This skill should be used to keep a machine's Claude Code configuration recoverable and shared — save the config directory (settings, hooks, statusLine, enabled plugins, the list of repositories to clone) into a git repo the user controls, check it for drift, and share preferences and output styles between machines. Sets up an automatic save at the end of each session and installs shared styles at the start; its scripts never start `claude`, and refuse anything that looks like a credential. Triggers: "back up my Claude config", "snapshot my settings", "make my config recoverable", "my config has drifted from its snapshot", "my config repo is stale", "sync my preferences between machines", "share my output styles between my laptops", "promote this output style", "what happens if this machine dies", "is my setup backed up". Distinct from `restore` (rebuilds a machine FROM a snapshot, and reads a machine back after a change) and from the plugin marketplace (which installs and updates the skills). NOT a dotfiles manager (Claude Code config only) and NOT a secrets manager.
-version: 3.0.0
+version: 3.0.1
 summary: Keep a machine's Claude Code config recoverable — saved to a git repo at the end of each session, scanned for secrets, with preferences and output styles shared between machines.
 ---
 
@@ -82,7 +82,7 @@ MC_SKILLS_REPO=<skills clone> "$S/apply.sh" --promote <name> --to skills|config 
 - **Edit a style, then promote it.** Autosave alone keeps the edit on this machine, and shared updates to that style then stop arriving here.
 - **Always name the skills clone, as above.** A plugin install does not find it by itself, and then every style, even one that is already in the skills store, goes to the config repo, which never crosses the boundary. Read the `written to` line. If it names the wrong store, do not commit, and undo the promote as below.
 - **Before a promote, copy the style to a folder outside `output-styles/`.** Then `diff` it with the shared copy, if there is one, and look at `git status` in that store: `--promote` replaces the shared copy without a backup. If the shared copy has work that the local one lacks, merge the two first.
-- **To undo a promote,** put the store's file back, or delete it if it was new, **and** remove the style's line from `.machine-config-shared-styles` in the config directory. **Do both at once, before `/clear` or any new session:** with the line left in, the edited style counts as installed by the script, and the next start replaces or deletes it. If that has happened, put your copy back after removing the line.
+- **To undo a promote,** put the store's file back, or delete it if it was new, **and** remove the style's line from `.machine-config-shared-styles` in the config directory. **Do both at once, before `/clear` or any new session:** with the line left in, the edited style counts as installed by the script, and the next start replaces or removes it. It leaves a `.bak.<time>` copy beside it. If that has happened, put that copy back after removing the line.
 - A name that already sits in one store stays there, and a new name goes to the **skills** store. **Use `--to` only for a new name:** with an old one it puts the name in both stores, and `apply.sh` then refuses it.
 - **Read a style before it goes to the skills store.** The guards catch home paths and credentials. They cannot see an employer's name, a ticket key, or a colleague's name.
 - `--promote` does not commit. It prints the commands that do.
@@ -97,7 +97,7 @@ MC_SKILLS_REPO=<skills clone> "$S/apply.sh" --promote <name> --to skills|config 
 ## 5. Rules for the scripts
 
 - **A refusal is never bypassed.** `backup.sh` exits 2 on anything that looks like a credential, because autosave pushes with nobody watching. Move the value to a file with mode 600 and run it again. If the pattern misses a kind of secret, widen `MC_SECRET_RE` in `lib.sh`. Never remove the check.
-- **Autosave is meant to save only this machine's folder.** It does not stage `shared/` edits, but it commits any that are **already staged**. Do not leave half-finished work staged in the config repo.
+- **Autosave commits only this machine's folder.** Anything else in the config repo, such as a `shared/` edit, stays as it is, staged or not. During an unfinished merge or cherry-pick there, it saves nothing until that is finished, and nothing warns about it.
 - **Config is saved, and history is not:** no conversations, `projects/`, `sessions/`, telemetry, or caches. A skill's lasting on-or-off mode belongs in `skill-state/`, which is saved whole, together with `bin/`, `hooks/`, and `output-styles/`. A loose file is saved only if `MC_FILES` in `lib.sh` names it.
 - **No script here may start `claude`,** not even `claude --version`. They run from session hooks.
 - **The repository list** comes from `$MC_REPOS_DIR`, else `REPOS_DIR` in `skill-config.env`, else `~/Documents/repos`.

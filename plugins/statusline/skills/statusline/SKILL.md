@@ -1,7 +1,7 @@
 ---
 name: statusline
 description: This skill should be used to install, change, diagnose, or remove the Claude Code status line this plugin ships — the bar under the prompt that shows the model, directory, context use in colored bands, the 5-hour and 7-day usage windows, a spinner while shell work runs, how long the session has waited for the user, and an optional AWS SSO clock. Covers the wiring that enabling the plugin cannot do, what each part means, why a part is missing rather than broken, and how to give the bar back to an earlier script. Triggers: "install the status line", "wire up the statusline plugin", "my status line is blank", "why is there no ctx percentage", "what does the spinner in the status line mean", "the idle timer is stuck", "why is the sso segment red", "the sso countdown is wrong", "show my AWS SSO session in the status line", "turn the status line off", "put my old status line back", "point the status line at the new version". Distinct from `snapshot` (saves whatever settings.json says, this included) and from Claude Code's own `/statusline` command, which writes a new script. NOT for writing an unrelated status line from scratch.
-version: 2.0.0
+version: 2.1.0
 summary: Install, explain, fix, or remove the plugin's status line — context and usage in colored bands, running shell work, the idle timer, and an optional AWS SSO clock.
 ---
 
@@ -17,8 +17,8 @@ S="${CLAUDE_SKILL_DIR}/scripts"
 ```
 
 - **Run `status` first.** If another status line is set, `wire` replaces it and saves it, and `unwire` restores it. **Tell the user which script will be replaced before running `wire`.**
-- **To change the options** (`--padding 2`, or `--interval N`, where 0 turns the timed refresh off), run `unwire` and then `wire` with the option. On an entry that is already wired with the current path, `wire` ignores them.
-- **An update moves the script's path.** A hook corrects it at the next session start, or `"$S/wire.sh" heal` from the new version's folder. In the session that did the update, `heal` is still the old copy, and changes nothing without saying so. `STATUSLINE_HEAL=0` turns off the hook and `heal` run by hand; `wire` still corrects the path, but it resets the options, so pass them again.
+- **To change the options** (`--padding 2`, or `--interval N`, where 0 turns the timed refresh off), run `wire` with the option. On an entry that is already ours, it changes only the options given and keeps the others.
+- **An update moves the script's path.** A hook corrects it at the next session start, or `"$S/wire.sh" heal` from the new version's folder. In the session that did the update, `heal` is still the old copy, and changes nothing without saying so. `STATUSLINE_HEAL=0` turns off the hook and `heal` run by hand; `wire` still corrects the path, and keeps the options.
 - The entry is recognized by the marker `CC_STATUSLINE=pleejr` in its command. An entry without it belongs to someone else, and only `wire` ever replaces it. Every write backs up `settings.json` first.
 
 ## What each part means

@@ -130,14 +130,18 @@ if [ "$rc" -ne 0 ]; then
 fi
 
 # Only ever stage this machine's own snapshot. Someone else's half-edited shared/ change in
-# the same working tree is not ours to commit — `git add -A` here would sweep it up.
+# the same working tree is not ours to commit — `git add -A` here would sweep it up, and so
+# would a commit without the path, which takes everything already staged. With the path, git
+# commits that folder alone and leaves the rest staged. During an unfinished merge git refuses
+# such a commit, and the snapshot waits for the next run.
 git -C "$repo" add "machines/$host" >/dev/null 2>&1
-git -C "$repo" diff --cached --quiet 2>/dev/null && { log "nothing staged"; release_lock; push_maybe; exit 0; }
+git -C "$repo" diff --cached --quiet -- "machines/$host" 2>/dev/null && { log "nothing staged"; release_lock; push_maybe; exit 0; }
 
-files="$(git -C "$repo" diff --cached --name-only | sed "s|^machines/$host/||" | tr '\n' ' ')"
+files="$(git -C "$repo" diff --cached --name-only -- "machines/$host" | sed "s|^machines/$host/||" | tr '\n' ' ')"
 git -C "$repo" -c user.useConfigOnly=false commit -q \
   -m "chore($host): autosave Claude config — ${files:-snapshot}" \
   -m "Unattended snapshot by the machine-config skill. Secret-scanned before capture." \
+  -- "machines/$host" \
   >/dev/null 2>&1 || { log "commit failed"; exit 0; }
 log "committed: $files"
 

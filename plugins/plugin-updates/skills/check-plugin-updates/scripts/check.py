@@ -37,6 +37,7 @@ BUDGET = 20.0  # seconds of network per session; the hook's own timeout is 30
 GIT_ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="/bin/echo", SSH_ASKPASS="/bin/echo",
                GIT_SSH_COMMAND="ssh -o BatchMode=yes")
 START = time.monotonic()
+EARLIER = "; compared with an earlier copy"
 
 
 def git(*args, cwd=None, timeout=10.0):
@@ -140,30 +141,32 @@ def external(ident, src, state, due):
     """Latest release of a plugin whose catalog entry points at ANOTHER repo. The version lives
     in that repo's plugin.json, not in the marketplace, so the marketplace lookup cannot answer
     it — found live as `not checked: credential-guard@pleejr`. Mirrored and rate-limited exactly
-    like a marketplace. Returns (version_or_commit, None) or (None, reason)."""
+    like a marketplace. Returns (version_or_commit, reason): a reason beside a version means the
+    lookup failed and the version comes from an earlier copy."""
     urls = remote_urls(src)
     if not urls:
         return None, f"source type {src.get('source')!r} is not checked"
     mirror = os.path.join(DATA, "mirrors", "ext_" + safe(ident) + ".git")
+    st = state.setdefault("ext:" + ident, {})
     if due:
-        st = state.setdefault("ext:" + ident, {})
         st["stamp"] = time.time()
-        t = min(8.0, remaining())
-        if t <= 1:
-            return None, "out of time"
-        if not os.path.isdir(mirror):
-            os.makedirs(os.path.dirname(mirror), exist_ok=True)
-            if git("init", "-q", "--bare", mirror) is None:
-                return None, "could not create a mirror"
-        if not fetch(mirror, urls, src.get("ref") or "HEAD"):
-            return None, "lookup failed"
-    if not os.path.isdir(mirror):
-        return None, "never looked up"
-    head = (git("-C", mirror, "rev-parse", "-q", "--verify", "refs/pu/latest") or "").strip()
+        st["error"] = None  # present on success too: an entry without it predates this record
+        if min(8.0, remaining()) <= 1:
+            st["error"] = "out of time"
+        else:
+            if not os.path.isdir(mirror):
+                os.makedirs(os.path.dirname(mirror), exist_ok=True)
+                if git("init", "-q", "--bare", mirror) is None:
+                    st["error"] = "could not create a mirror"
+            if not st.get("error") and not fetch(mirror, urls, src.get("ref") or "HEAD"):
+                st["error"] = "lookup failed"
+    why = st.get("error")  # sessions inside the interval repeat the real reason
+    head = (git("-C", mirror, "rev-parse", "-q", "--verify", "refs/pu/latest") or "").strip() \
+        if os.path.isdir(mirror) else ""
     if not head:
-        return None, "never looked up"
+        return None, why or "never looked up"
     manifest = show_json(mirror, head, ".claude-plugin/plugin.json") or {}
-    return str(manifest.get("version") or head[:12]), None
+    return str(manifest.get("version") or head[:12]), why
 
 
 def show_json(repo, rev, path):
@@ -209,7 +212,7 @@ def main():
         resourced = st.get("source") != src
         if "--refresh" in sys.argv or now >= stamp + interval or moved or resourced:
             err = lookup(mkt, src, state)
-            state[mkt]["source"] = src
+            state.setdefault(mkt, {})["source"] = src  # absent when the lookup ran out of time
             if err:
                 failed[mkt] = err
                 state[mkt]["error"] = err  # sessions inside the interval repeat the real reason
@@ -225,9 +228,13 @@ def main():
             repo = os.path.join(DATA, "mirrors", safe(mkt) + ".git")
             latest = (git("-C", repo, "rev-parse", "-q", "--verify", "refs/pu/latest") or "").strip() \
                 if os.path.isdir(repo) else ""
+        err = failed.get(mkt) or state.get(mkt, {}).get("error")
         if not latest:
-            unchecked[mkt] = failed.get(mkt) or state.get(mkt, {}).get("error") or "never looked up"
+            unchecked[mkt] = err or "never looked up"
             continue
+        if err:
+            # An earlier copy can still prove a plugin outdated, but never that it is current.
+            unchecked[mkt] = err + EARLIER
         catalog = show_json(repo, latest, ".claude-plugin/marketplace.json") or {}
         entries = {p.get("name"): p for p in catalog.get("plugins", []) if isinstance(p, dict)}
         mkt_cmds = []
@@ -239,11 +246,14 @@ def main():
                 upd = f"(cd {rec['projectPath']} && {upd})"
             inst = str(rec.get("version", ""))
             entry = entries.get(name)
+            if entry is None and err:  # it may have been added after the earlier copy was made
+                unchecked[ident] = "not in the earlier copy"
+                continue
             if entry is None:
                 notes.append(f"{ident} is no longer in the {mkt} marketplace (claude plugin uninstall {ident} if unwanted)")
                 continue
             psrc = entry.get("source")
-            new = None
+            new = why = None
             if isinstance(psrc, str):
                 path = psrc[2:] if psrc.startswith("./") else psrc
                 manifest = show_json(repo, latest, f"{path.rstrip('/')}/.claude-plugin/plugin.json") or {}
@@ -272,11 +282,12 @@ def main():
                     # The catalog names the repo and nothing else: ask that repo.
                     st = state.get("ext:" + ident, {})
                     stamp = float(st.get("stamp", 0))
-                    due = ("--refresh" in sys.argv or now >= stamp + interval
+                    due = ("--refresh" in sys.argv or now >= stamp + interval or "error" not in st
                            or epoch(rec.get("lastUpdated", "")) > stamp)
                     ver, why = external(ident, psrc, state, due)
+                    if why:
+                        unchecked[ident] = why + (EARLIER if ver else "")
                     if not ver:
-                        unchecked[ident] = why
                         continue
                     inst = str(rec.get("version", ""))
                 ver = str(ver).lstrip("v")
@@ -287,7 +298,7 @@ def main():
             if new:
                 outdated.append(f"{ident} {inst} → {new}")
                 mkt_cmds.append(upd)
-            else:
+            elif not err and not why:
                 current += 1
         st = state.get(mkt, {})
         if src.get("source") == "directory" and st.get("upstream"):
@@ -301,7 +312,9 @@ def main():
                 mkt_cmds.insert(0, f"claude plugin marketplace update {mkt}")
             cmds += list(dict.fromkeys(mkt_cmds))
 
-    stamps = [float(state.get(m, {}).get("stamp", 0)) for m in by_mkt if state.get(m, {}).get("stamp")]
+    # A failed lookup is stamped too, to hold off the next try. It says nothing about freshness.
+    stamps = [float(state[m]["stamp"]) for m in by_mkt
+              if state.get(m, {}).get("stamp") and not state[m].get("error")]
     ago = ""
     if stamps:
         age = int(now - min(stamps))
