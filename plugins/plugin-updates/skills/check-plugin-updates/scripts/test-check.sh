@@ -2,7 +2,9 @@
 # test-check.sh — fixture suite for check.py. Every marketplace is a local git repo; GitHub
 # sources are mapped onto them with PLUGIN_UPDATES_GITHUB_BASE, so nothing touches the network.
 # Each case asserts the red (an outdated plugin is named) and the control (a current one is not).
-set -uo pipefail
+# No pipefail: grep -q leaves at the first match, and the printf it cuts off would then fail the
+# check, about once in a thousand under load.
+set -u
 here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHECK="$here/check.py"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
@@ -265,11 +267,12 @@ bad "a plugin whose folder is missing is not checked, never current" '{"name":"m
 manifest "$M/plugins/ver" ver 1.1.0; printf '\xef\xbb\xbf%s' "$(cat "$M/plugins/ver/.claude-plugin/plugin.json")" > "$M/plugins/ver/.claude-plugin/plugin.json"
 bad "a plugin.json that starts with a byte-order mark is read" '{"name":"mk","plugins":[{"name":"ver","source":"./plugins/ver"},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk 1.0.0 → 1.1.0'
 bad "a bare name resolves under metadata.pluginRoot" '{"name":"mk","metadata":{"pluginRoot":"./plugins"},"plugins":[{"name":"ver","source":"ver"},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk 1.0.0 → 1.1.0'
+bad "a leading slash is the repository root" '{"name":"mk","metadata":{"pluginRoot":"/plugins"},"plugins":[{"name":"ver","source":"ver"},{"name":"unv","source":"/plugins/unv"}]}' 'ver@mk 1.0.0 → 1.1.0'
+if printf '%s' "$out" | grep -q 'no folder'; then ck 1 "slash: $out"; else ck 0 "and no folder is called missing for it"; fi
 bad "and a path from the repository root still works beside it" '{"name":"mk","metadata":{"pluginRoot":"./plugins"},"plugins":[{"name":"ver","source":"plugins//ver/"},{"name":"unv","source":"unv"}]}' 'ver@mk 1.0.0 → 1.1.0'
 bad "a version in the catalog needs no folder to compare" '{"name":"mk","plugins":[{"name":"ver","version":"1.2.0","source":"./plugins/typo"},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk 1.0.0 → 1.2.0'
 ln -s ver "$M/plugins/link"
-bad "a folder that is a symlink is not called missing" '{"name":"mk","plugins":[{"name":"ver","source":"./plugins/link"},{"name":"unv","source":"./plugins/unv"}]}' 'plugins: '
-if printf '%s' "$out" | grep -q 'no folder'; then ck 1 "symlink called missing: $out"; else ck 0 "and says nothing about a folder"; fi
+bad "a folder that is a symlink is not checked, never current" '{"name":"mk","plugins":[{"name":"ver","source":"./plugins/link"},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk (its folder plugins/link is a symlink)'
 rm "$M/plugins/link"
 bad "a catalog nested too deep to read is not checked" "$(printf '[%.0s' $(seq 200000))" 'mk (no readable catalog)'
 bad "a damaged version in the catalog is not checked" '{"name":"mk","plugins":[{"name":"ver","version":["1"],"source":{"source":"github","repo":"x/cg"}},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk (damaged version'
@@ -317,6 +320,14 @@ d=json.load(open(sys.argv[1])); del d["dir"]; json.dump(d,open(sys.argv[1],"w"))
 P
 out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
 if printf '%s' "$out" | grep -q 'dir (not in known_marketplaces.json)'; then ck 0 "a marketplace that is no longer listed says so"; else ck 1 "unlisted: $out"; fi
+python3 - "$G/plugins/known_marketplaces.json" <<'P'
+import json,sys
+d=json.load(open(sys.argv[1])); del d["mk"]; json.dump(d,open(sys.argv[1],"w"))
+P
+out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
+if printf '%s' "$out" | grep -q 'ver@mk 1.0.0 → 1.1.0' && ! printf '%s' "$out" | grep -q 'claude plugin.*mk'; then ck 0 "and offers no command that cannot work"; else ck 1 "unlisted commands: $out"; fi
+echo '{nope' > "$G/plugins/known_marketplaces.json"; out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
+if printf '%s' "$out" | grep -q 'mk (known_marketplaces.json could not be read'; then ck 0 "an unreadable list is named as the cause"; else ck 1 "unreadable list: $out"; fi
 cp "$T/known.bad" "$G/plugins/known_marketplaces.json"; rm -f "$G/plugins/known_marketplaces.json.bak"
 echo x > "$T/notadir"
 out="$(CLAUDE_PLUGIN_DATA="$T/notadir" run | msg)"

@@ -86,7 +86,7 @@ restore_one() { # <snapshot file> <path under the config dir> [<mode-from>]
   if mkdir -p "$(dirname "$dst")" && mc_put "$dst" ${3:+"$3"} < "$from"; then
     echo "  $rel $what"
   else
-    mc_drop_backup
+    mc_drop_backup "$dst"
     echo "  $rel NOT RESTORED — it could not be written" >&2
     failed="$failed  $rel
 "

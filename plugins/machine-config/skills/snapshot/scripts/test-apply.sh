@@ -10,7 +10,9 @@
 # $SUBJECT re-points at a mutated copy, which is how that pass is run.
 #
 # Usage: scripts/test-apply.sh          (exit 0 = every guard held)
-set -uo pipefail
+# No pipefail: grep -q leaves at the first match, and the printf it cuts off would then fail the
+# check, about once in a thousand under load.
+set -u
 here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 S="${SUBJECT:-$here/apply.sh}"
 T="$(mktemp -d)"; export CLAUDE_CONFIG_DIR="$T/cfg"
@@ -527,6 +529,12 @@ printf '#!/bin/sh\nfor a; do l="$a"; done\nprintf half > "$l"\nexit 1\n' > "$T/n
 [ "$rc" -eq 4 ] && ! ls "$DST"/Writes.md.bak.* >/dev/null 2>&1; ck $? "write fails: half a backup is not kept"
 run --styles-only; grep -q 'Second' "$DST/Writes.md"; ck $? "write fails: the next run updates it, not refused as a local edit"
 rm -f "$DST"/Writes.md.bak.*
+printf 'mine 0\n' > "$DST/Writes.md"; PATH="$T/nomv:$PATH" run --styles-only --force
+[ "$rc" -eq 4 ] && grep -q 'mine 0' "$DST/Writes.md" && ! ls "$DST"/Writes.md.bak.* >/dev/null 2>&1; ck $? "write fails: --force too leaves the text, and no backup"
+mv "$DST/Writes.md" "$T/w"; ln -s Writes.md "$DST/Writes.md"
+bash "$SA" > "$T/loop" 2>&1 & p=$!; ( sleep 15; kill "$p" 2>/dev/null ) 2>/dev/null & w=$!; wait "$p" 2>/dev/null; kill "$w" 2>/dev/null
+grep -q 'Writes.md is a symlink loop' "$T/loop"; ck $? "write fails: a symlink loop is reported, and does not hang session start"
+rm -f "$DST/Writes.md"; mv "$T/w" "$DST/Writes.md"
 printf 'mine 1\n' > "$DST/Writes.md"; PATH="$T/clock:$PATH" run --styles-only --force
 printf 'mine 2\n' > "$DST/Writes.md"; PATH="$T/clock:$PATH" run --styles-only --force
 [ "$(cat "$DST"/Writes.md.bak.20260101000000* | sort | tr '\n' ' ')" = "mine 1 mine 2 " ]; ck $? "backups: two in one second are both kept"
@@ -534,19 +542,31 @@ rm -f "$MACHINE_CONFIG_REPO/shared/output-styles/Writes.md" "$DST"/Writes.md*
 
 ST="$CLAUDE_CONFIG_DIR/settings.json"
 printf '{"model":"opus","theme":"failing"}\n' > "$MACHINE_CONFIG_REPO/shared/settings.shared.json"
-chmod 600 "$ST"; cp "$ST" "$T/st.orig"
+chmod 640 "$ST"; cp "$ST" "$T/st.orig"
 PATH="$T/nocp:$PATH" run --settings-only
 [ "$rc" -eq 4 ] && cmp -s "$ST" "$T/st.orig"; ck $? "settings: not touched when the backup fails, and exits 4"
 printf '%s' "$out" | grep -q 'could not back up' && ! printf '%s' "$out" | grep -q 'merged shared'; ck $? "settings: and says so instead of claiming a merge"
 PATH="$T/nomv:$PATH" run --settings-only
 [ "$rc" -eq 4 ] && cmp -s "$ST" "$T/st.orig"; ck $? "settings: still whole when the write fails"
+! ls "$ST".bak.* 2>/dev/null | while read -r b; do cmp -s "$b" "$ST" && echo same; done | grep -q same; ck $? "settings: and no backup of it is left"
+chmod 440 "$ST"; run --settings-only
+[ "$rc" -eq 4 ] && cmp -s "$ST" "$T/st.orig" && printf '%s' "$out" | grep -q 'is read-only'; ck $? "settings: a read-only file is refused, with the reason"
+chmod 640 "$ST"
 run --settings-only
 [ "$rc" -eq 0 ] && grep -q failing "$ST"; ck $? "settings: CONTROL, the same change applies when nothing fails"
-[ "$(ls -l "$ST" | cut -c1-10)" = "-rw-------" ]; ck $? "settings: keeps its mode"
-mv "$ST" "$T/st.real"; ln -s "$T/st.real" "$ST"
+[ "$(ls -l "$ST" | cut -c1-10)" = "-rw-r-----" ]; ck $? "settings: keeps its mode"
+mv "$ST" "$T/st.real"; mkdir -p "$T/a b"; ln -s ../st.real "$T/a b/mid"; ln -s "$T/a b/mid" "$ST"
 printf '{"model":"opus","theme":"linked"}\n' > "$MACHINE_CONFIG_REPO/shared/settings.shared.json"; run --settings-only
 [ -L "$ST" ] && grep -q linked "$T/st.real"; ck $? "settings: a symlink is written through, not replaced"
+[ -L "$T/a b/mid" ]; ck $? "settings: through two links, one of them relative"
 cp "$T/st.real" "$T/st.orig"
+for bad in '' '[]'; do
+  printf '%s' "$bad" > "$T/st.real"; run --settings-only
+  [ "$rc" -eq 2 ] && [ "$(cat "$T/st.real")" = "$bad" ]; ck $? "settings: a settings.json that is no object is left alone: '$bad'"
+done
+cp "$T/st.orig" "$T/st.real"
+printf '{"hooks":{},"theme":"other"}' > "$MACHINE_CONFIG_REPO/shared/settings.shared.json"; sc
+printf '%s' "$scout" | grep -q "REFUSING 'hooks'" && ! printf '%s' "$scout" | grep -q 'keys that differ'; ck $? "session-check: a refusal gives the refusal alone"
 for bad in '' '[]' 'null'; do
   printf '%s' "$bad" > "$MACHINE_CONFIG_REPO/shared/settings.shared.json"; run --settings-only
   [ "$rc" -eq 2 ] && cmp -s "$T/st.real" "$T/st.orig"; ck $? "settings: a shared file that is no object writes nothing: '$bad'"

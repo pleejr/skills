@@ -8,7 +8,9 @@
 # rule, and the opt-out each redden exactly the lines naming them.
 #
 # Usage: scripts/test-marketplaces.sh          (exit 0 = every guard held)
-set -uo pipefail
+# No pipefail: grep -q leaves at the first match, and the printf it cuts off would then fail the
+# check, about once in a thousand under load.
+set -u
 here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 S="${SUBJECT:-$here/remote-marketplaces.sh}"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT

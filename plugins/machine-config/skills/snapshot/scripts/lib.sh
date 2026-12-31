@@ -271,17 +271,25 @@ mc_back_up() { # <file> — keep a copy beside it as $MC_BAK, never on top of an
   while [ -e "$MC_BAK" ]; do n=$((n+1)); MC_BAK="$base-$n"; done
   cp "$1" "$MC_BAK" || { rm -f "$MC_BAK"; MC_BAK=""; return 1; }
 }
-# The file that a backup was made for is still whole, so the backup holds nothing new. Without
-# this, a write that keeps failing would leave one more every time.
-mc_drop_backup() { [ -z "$MC_BAK" ] || rm -f "$MC_BAK"; MC_BAK=""; }
+# After a failed write the file is still whole, so the backup holds nothing new, and a write that
+# keeps failing would leave one more every time. Compared first: on a network disk a rename can
+# succeed and still report a failure.
+mc_drop_backup() { # <file>
+  [ -n "$MC_BAK" ] && cmp -s "$1" "$MC_BAK" && rm -f "$MC_BAK"
+  MC_BAK=""
+}
 mc_put() { # <file> [<mode-from>] — replace it with stdin, whole or not at all
   # It keeps its own mode, or takes that of <mode-from>. Written beside the file and renamed over
-  # it. A symlink stays: its target is replaced. A second hard link keeps the old text.
-  local f="$1" from="${2:-}" l tmp mode="" ok=1
+  # it. A symlink stays: its target is replaced. A second hard link keeps the old text. A
+  # read-only file is refused, although a rename could replace it: somebody locked it.
+  local f="$1" from="${2:-}" l tmp mode="" ok=1 hops=0
   while [ -L "$f" ]; do
+    hops=$((hops+1))
+    [ "$hops" -le 40 ] || { echo "mc_put: $1 is a symlink loop" >&2; return 1; }
     l="$(readlink "$f")" || return 1
     case "$l" in /*) f="$l" ;; *) f="$(dirname "$f")/$l" ;; esac
   done
+  if [ -e "$f" ] && [ ! -w "$f" ]; then echo "mc_put: $f is read-only" >&2; return 1; fi
   tmp="$f.tmp.$$"
   [ -z "$from" ] && [ -e "$f" ] && from="$f"
   if [ -n "$from" ]; then

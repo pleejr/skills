@@ -336,7 +336,7 @@ if [ -n "$repo" ] && [ "$do_settings" -eq 1 ]; then
       '$sh | to_entries[] | select(.value != ($cur[.key])) | "  \(.key): \($cur[.key] // "unset") -> \(.value)"' -r
     if [ "$check_only" -eq 0 ]; then
       if ! mc_back_up "$settings"; then could_not "back up $settings"
-      elif ! printf '%s\n' "$merged" | mc_put "$settings"; then mc_drop_backup; could_not "write $settings"
+      elif ! printf '%s\n' "$merged" | mc_put "$settings"; then mc_drop_backup "$settings"; could_not "write $settings"
       else echo "apply: merged shared prefs into $settings (backup alongside)"
       fi
     fi
@@ -385,7 +385,9 @@ fi
 while IFS="$(printf '\t')" read -r name src; do
   [ -n "${name:-}" ] || continue
   # Already refused above as a conflict; installing either copy is the thing we declined.
-  printf '%s\n' "$dupes" | grep -qxF "$name" && continue
+  # Not through a pipe: grep -q leaves at the match, and pipefail then reports the printf that it
+  # cut off, so now and then a conflict would read as no conflict.
+  grep -qxF "$name" <<<"$dupes" && continue
 
   # Guard 1 — the file-shaped analogue of the key denylist above.
   if grep -aEq "$MC_MACHINE_LOCAL_RE" "$src" 2>/dev/null; then
@@ -440,7 +442,7 @@ while IFS="$(printf '\t')" read -r name src; do
     echo "apply: output style '$name' -> shared copy updated"
     if [ "$check_only" -eq 0 ]; then
       mc_back_up "$dst" || { could_not "back up $dst"; continue; }
-      mc_put "$dst" < "$src" || { mc_drop_backup; could_not "write $dst"; continue; }
+      mc_put "$dst" < "$src" || { mc_drop_backup "$dst"; could_not "write $dst"; continue; }
       mc_record "$name" "$src_sum"
       echo "apply: updated $dst (backup alongside)"
     fi
@@ -452,7 +454,7 @@ while IFS="$(printf '\t')" read -r name src; do
   drift=1
   if [ "$force" -eq 1 ]; then
     mc_back_up "$dst" || { could_not "back up $dst"; continue; }
-    mc_put "$dst" < "$src" || { mc_drop_backup; could_not "write $dst"; continue; }
+    mc_put "$dst" < "$src" || { mc_drop_backup "$dst"; could_not "write $dst"; continue; }
     mc_record "$name" "$src_sum"
     echo "apply: FORCED output style '$name' over a local copy this machine did not install (backup alongside)"
   else
@@ -501,7 +503,7 @@ if [ -n "$plugin_dir" ] && [ -f "$manifest" ] && [ -d "$styles_dst" ]; then
         mc_back_up "$dst" || { could_not "back up $dst"; continue; }
         kept=" (its text differed; backup alongside)"
       fi
-      rm -f "$dst" || { mc_drop_backup; could_not "remove $dst"; continue; }
+      rm -f "$dst" || { mc_drop_backup "$dst"; could_not "remove $dst"; continue; }
       mc_forget "$name"
       echo "apply: removed $dst — the $MC_STYLES_PLUGIN plugin ships it as '$new_name'$kept"
     fi

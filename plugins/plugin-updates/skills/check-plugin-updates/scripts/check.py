@@ -40,6 +40,10 @@ GIT_ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="/bin/echo", SSH
                GIT_SSH_COMMAND="ssh -o BatchMode=yes")
 START = time.monotonic()
 EARLIER = "; compared with an earlier copy"
+# Marketplaces whose address is unknown, and why. No update command can work for one.
+NO_SOURCE = {"damaged": "damaged entry in known_marketplaces.json",
+             "unlisted": "not in known_marketplaces.json",
+             "unreadable": "known_marketplaces.json could not be read"}
 
 
 def git(*args, cwd=None, timeout=10.0):
@@ -127,10 +131,8 @@ def lookup(name, src, state):
         st["upstream_name"] = up.strip()
         return None
     urls = remote_urls(src)
-    if src.get("source") == "damaged":
-        return "damaged entry in known_marketplaces.json"
-    if src.get("source") == "unlisted":
-        return "not in known_marketplaces.json"
+    if src.get("source") in NO_SOURCE:
+        return NO_SOURCE[src["source"]]
     if not urls:
         return f"source type {src.get('source')!r} is not checked"
     mirror = os.path.join(DATA, "mirrors", safe(name) + ".git")
@@ -188,8 +190,8 @@ def show_json(repo, rev, path):
 
 
 def in_tree(repo, rev, path):
-    """Whether the path is in the commit, as a folder, a submodule, or a symlink."""
-    return bool((git("-C", repo, "ls-tree", "--full-tree", rev, "--", path) or "").strip())
+    """The commit's entry for the path (a folder, a submodule, or a symlink), or "" without one."""
+    return (git("-C", repo, "ls-tree", "--full-tree", rev, "--", path) or "").strip()
 
 
 class Damaged(Exception):
@@ -240,14 +242,17 @@ def main():
     if os.environ.get("PLUGIN_UPDATES_CHECK", "1") == "0":
         return
     installed = load(os.path.join(CFG, "plugins", "installed_plugins.json"), {}).get("plugins", {})
-    known = load(os.path.join(CFG, "plugins", "known_marketplaces.json"), {})
-    if not isinstance(installed, dict) or not isinstance(known, dict) or not installed:
+    if not isinstance(installed, dict) or not installed:
         return
+    known_path = os.path.join(CFG, "plugins", "known_marketplaces.json")
+    known = load(known_path, None if os.path.exists(known_path) else {})
     state_path = os.path.join(DATA, "state.json")
     state = load(state_path, {})
     state = {k: v for k, v in state.items() if intact(v)} if isinstance(state, dict) else {}
 
     def source(mkt):
+        if not isinstance(known, dict):
+            return {"source": "unreadable"}
         if mkt not in known:
             return {"source": "unlisted"}
         entry = known.get(mkt)
@@ -312,15 +317,20 @@ def main():
         psrc = entry.get("source")
         new = why = None
         if isinstance(psrc, str):
-            path = posixpath.normpath(psrc)
+            path = posixpath.normpath(psrc.strip("/"))
             if root and not psrc.startswith("."):  # a bare name resolves under metadata.pluginRoot
-                under = posixpath.normpath(f"{root}/{psrc}")
+                under = posixpath.normpath(f"{root}/{psrc}".strip("/"))
                 path = under if in_tree(repo, latest, under) else path
             path = "" if path == "." else path  # "" is the repository root
             ver = manifest_version(repo, latest, path) or version_of(entry, "the catalog")
-            if not ver and path and not in_tree(repo, latest, path):
-                # What is not there never differs between two commits, so it would read current.
-                raise Damaged(f"no folder {path} in the marketplace")
+            if not ver and path:
+                # Neither of these differs between two commits when the plugin does, so each would
+                # read current.
+                there = in_tree(repo, latest, path)
+                if not there:
+                    raise Damaged(f"no folder {path} in the marketplace")
+                if there.startswith("120000 "):
+                    raise Damaged(f"its folder {path} is a symlink")
             if ver:
                 new = None if str(ver) == inst else str(ver)
             else:
@@ -404,7 +414,7 @@ def main():
                 notes.append(f"the {mkt} marketplace clone is behind {st.get('upstream_name', 'its upstream')}")
                 mkt_cmds = [f"git -C {repo} pull --ff-only"] + [
                     f"claude plugin update {n}@{mkt}" for n, _ in by_mkt[mkt]]
-        if mkt_cmds:
+        if mkt_cmds and src.get("source") not in NO_SOURCE:
             if src.get("source") != "directory":
                 mkt_cmds.insert(0, f"claude plugin marketplace update {mkt}")
             cmds += list(dict.fromkeys(mkt_cmds))

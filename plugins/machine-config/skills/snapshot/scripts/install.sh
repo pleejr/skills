@@ -80,7 +80,7 @@ if [ -n "${new:-}" ]; then
   # half-done run that ends in "linked" would read as done.
   mc_back_up "$settings" || { echo "install: could not back up $settings; nothing changed" >&2; exit 2; }
   printf '%s\n' "$new" | mc_put "$settings" \
-    || { mc_drop_backup; echo "install: could not write $settings; nothing changed" >&2; exit 2; }
+    || { mc_drop_backup "$settings"; echo "install: could not write $settings; nothing changed" >&2; exit 2; }
   if [ "$remove" -eq 1 ]; then echo "install: removed SessionEnd autosave hook"
   else echo "install: wired SessionEnd autosave hook -> $cmd"; fi
 else
