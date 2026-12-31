@@ -63,7 +63,7 @@ Skills live under `plugins/<plugin>/skills/<name>/SKILL.md`, one plugin per fami
 
 | Skill | What it does |
 |-------|--------------|
-| [`check-plugin-updates`](plugins/plugin-updates/skills/check-plugin-updates/SKILL.md) | Session-start report of every installed plugin behind its marketplace's latest release — any marketplace, rate-limited lookup, self-clearing — with an offer to update and a reload instruction; never runs claude from the hook. |
+| [`check-plugin-updates`](plugins/plugin-updates/skills/check-plugin-updates/SKILL.md) | Show which installed plugins are behind their marketplace's latest release, update them once the user agrees, and say how to load the new versions. |
 
 ### statusline
 

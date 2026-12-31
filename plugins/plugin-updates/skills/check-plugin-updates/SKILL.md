@@ -1,71 +1,53 @@
 ---
 name: check-plugin-updates
-description: This skill should be used to report which installed Claude Code plugins are behind their marketplace's latest release and to update them on the user's say-so — acting on the session-start "plugins: N outdated" banner, or checking on demand. Lists each outdated plugin with installed → latest, runs the update commands the check printed only after the user agrees, then tells the user to run /reload-plugins or start a new session so the updates load. Covers every marketplace — GitHub, git, and local directory clones, including a clone behind its own upstream. Triggers: "are my plugins up to date", "check for plugin updates", "which plugins are outdated", "update my plugins", "update them", "the banner says plugins are outdated", "refresh the plugin check", "/plugin-updates". Distinct from `/plugin` (Claude Code's own install and marketplace UI) — this finds what is behind across all of them and names the commands. Distinct from wiki-engine's `update` skill, which records the engine release in a vault; that step still follows an engine update. NOT for installing a new plugin, adding a marketplace, or authoring one.
-version: 1.0.2
-summary: Session-start report of every installed plugin behind its marketplace's latest release — any marketplace, rate-limited lookup, self-clearing — with an offer to update and a reload instruction; never runs claude from the hook.
+description: This skill should be used to report which installed Claude Code plugins are behind their marketplace's latest release, and to update them once the user agrees — after the session-start "plugins: N outdated" banner, or on request. Lists each outdated plugin with its installed and latest version, runs the exact update commands the check printed only after a yes, then tells the user to run /reload-plugins or start a new session. Covers every marketplace: GitHub, git, and local clones, including a clone that is behind its own remote. Triggers: "are my plugins up to date", "check for plugin updates", "which plugins are outdated", "update my plugins", "update them", "the banner says plugins are outdated", "refresh the plugin check", "/plugin-updates". Distinct from `/plugin` (Claude Code's own install and marketplace screen) and from wiki-engine's `update` skill, which records the engine release in a vault and still follows an engine update. NOT for installing a new plugin, adding a marketplace, or writing one.
+version: 2.0.0
+summary: Show which installed plugins are behind their marketplace's latest release, update them once the user agrees, and say how to load the new versions.
 ---
 
-# check-plugin-updates — know which plugins are behind, and update them on a yes
+# Check for plugin updates
 
-Claude Code's marketplace auto-update is off by default for third-party marketplaces, and it
-never reaches a **directory** marketplace, which installs from a local clone that nothing pulls.
-So a machine can sit releases behind with no sign of it. This plugin's SessionStart hook
-compares every installed plugin with its marketplace's latest release and says what it found —
-including when everything is current, so a silent banner never means the check did not run.
+Claude Code does not update plugins from third-party marketplaces unless told to, and nothing pulls a marketplace that is a local clone. A hook therefore compares every installed plugin with its latest release at session start, and reports even when all is well.
 
-## What the hook reports
+## 1. Read the report
 
-- `plugins: N current (looked up 2h ago)` — nothing to do.
-- `plugins: K outdated, N current` then one line per plugin: `craft@pleejr 88f94fdd544e → c82e4c5b…`
-  or `wiki-engine@wiki-engine 2.4.1 → 2.4.2`.
-- `the <mkt> marketplace clone is behind origin/main` — a directory marketplace whose clone
-  needs a `git pull` before any update can see the new release.
-- `not checked: <mkt> (lookup failed)` — the lookup failed and nothing was cached; this is a gap,
-  never "current".
-
-A plugin with a version (its `plugin.json`, the catalog entry, or a release tag as the entry's
-`ref`) is compared by version. When the catalog entry names **another repository** and nothing
-else — no `ref`, no `version` — that repository is mirrored too and its own `plugin.json` answers;
-its commit is used when it carries no version either. An unversioned plugin is installed as a marketplace commit, and is
-outdated only when **its own directory** changed since that commit — a commit elsewhere in the
-marketplace changes nothing it runs.
-
-## When the banner lists outdated plugins
-
-1. Tell the user which plugins are behind, installed → latest, in one short list.
-2. Ask whether to update them now. Nothing is run before the user says yes.
-3. On yes, run the commands from the hook's ACTION block, **in order** — a directory
-   marketplace's `git -C <clone> pull --ff-only` must come before its `claude plugin update`.
-   Take the printed commands, not remembered ones.
-4. Re-run the check to confirm it is clear (below), and report what it says.
-5. Tell the user to run `/reload-plugins`, or start a new session, so this session loads the
-   updated plugins. A running session keeps the release it started with until then. After the
-   reload, read the machine back — the `restore` skill's "After any converge" section lists the checks.
-6. If `wiki-engine` was among them, its vault record is a separate step: offer wiki-engine's
-   `update` skill.
-
-## Checking on demand
+Use the session-start banner, or run the check:
 
 ```bash
-S="${CLAUDE_PLUGIN_ROOT:-<skills clone>/plugins/plugin-updates}/skills/check-plugin-updates/scripts"
-python3 "$S/check.py"              # the report, answered from the cache when it is fresh
-python3 "$S/check.py" --refresh    # look every marketplace up now
+S="${CLAUDE_SKILL_DIR}/scripts"
+python3 "$S/check.py"              # uses the last lookup when it is recent
+python3 "$S/check.py" --refresh    # looks every marketplace up now
 ```
 
-## How it stays cheap and honest
+| Line | Meaning |
+|---|---|
+| `N current (looked up 2h ago)` | nothing to do |
+| `K outdated, N current`, then a line for each | those plugins are behind; the line shows installed → latest |
+| `the <name> marketplace clone is behind origin/main` | a local clone needs a pull before its updates can be seen |
+| `<plugin> is no longer in the <name> marketplace` | tell the user. The `uninstall` command beside it runs only if they ask for that |
+| `not checked: <name> (<reason>)` | **unknown, and never to be reported as current** |
 
-- **Two rails.** The network lookup (a `git fetch` into a private mirror under
-  `${CLAUDE_PLUGIN_DATA}`, or `git ls-remote` for a directory clone's upstream) runs at most once
-  per `PLUGIN_UPDATES_INTERVAL` (default 86400s) per marketplace, within a 20-second budget. The
-  comparison runs every session, so an update clears the report at once with no network.
-- **A plugin updated after the last lookup forces a new one.** The lookup then predates at least
-  one release, so a newer one may exist; waiting out the interval would hide it for a day.
-- **No credentials, no prompts.** Credential helpers are off for the lookup, so a private
-  GitHub repository fails over HTTPS rather than opening a keychain prompt at session start;
-  the lookup then retries over SSH (`BatchMode`, no prompt), which a loaded key can answer.
-  A private repository with no SSH key reports "not checked".
-- **Never runs `claude`.** The hook is git and file reads only; the update commands are run by
-  the assistant after the user agrees.
-- `PLUGIN_UPDATES_CHECK=0` turns it off — silent, no lookup.
+A plugin without a version number counts as outdated only when its own directory changed in the marketplace.
 
-Tests: `scripts/test-check.sh` (local fixture marketplaces; no network).
+## 2. Update after a yes
+
+1. **List the outdated plugins,** installed → latest, and any marketplace clone that is behind, whose commands update every plugin from it. Ask whether to update them. **Run nothing before the user says yes to that list.** "Update my plugins" starts this step, and is not that yes.
+2. **Run only the commands under `ACTION`, in order.** Do not write them from memory. For a local clone, the `git pull --ff-only` has to come before the update.
+3. **Run the check again,** and report what it says.
+4. **Tell the user to run `/reload-plugins` or start a new session.** Until then, this session keeps the old versions. Afterwards, the `restore` skill's section on reading the machine back lists what to check.
+5. **If `wiki-engine` was updated,** offer its own `update` skill, which records the new release in the vault.
+
+## 3. When a marketplace is not checked
+
+The lookup never asks for a password or opens a keychain prompt. A private GitHub repository is tried over HTTPS and then over SSH, which works only with a key that needs no prompt. If neither works, check the network and the address of the marketplace. **Then run the check with `--refresh`,** since a failed lookup is not tried again until the interval ends. The session-start banner keeps its own lookup, and may repeat the failure until then.
+
+A source type that `is not checked` can only be looked up by hand, at its own address.
+
+**A failed lookup can also hide.** If an earlier copy of the marketplace is on disk, the check compares with that and shows no failure. When a release is expected and not shown, look for an `error` beside the marketplace's name in `state.json`, in the `plugin-updates` folder of the config directory, right after a run with `--refresh`. For a local clone, an entry with no `upstream` means that nothing was looked up. A plain `git ls-remote` proves nothing, since it can sign in where the check does not.
+
+## Settings
+
+- `PLUGIN_UPDATES_INTERVAL`: seconds between lookups of one marketplace, 86400 by default. The comparison itself runs in every session, and an update made since the last lookup forces a new one.
+- `PLUGIN_UPDATES_CHECK=0` turns the check off, also when it is run by hand. It then prints nothing, which does not mean that all is current.
+
+**The hook must never run `claude`.** It uses only git and local files. After changing `check.py`, run `scripts/test-check.sh`, which needs no network.
