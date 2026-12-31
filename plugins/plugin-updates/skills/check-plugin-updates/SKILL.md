@@ -43,7 +43,7 @@ The lookup never asks for a password or opens a keychain prompt. A private GitHu
 
 A source type that `is not checked` can only be looked up by hand, at its own address.
 
-**`no readable catalog`, a `damaged` file, version, or entry, and `could not be read`** mean that something in the marketplace has an unexpected shape. If the report also says that the marketplace clone is behind, a pull may fix it. Otherwise its owner has to. It does not mean that a plugin was dropped, so do not offer an uninstall. **`local error`** is this machine's own disk, and names the path.
+**`no readable catalog`, `no folder`, a `damaged` file, version, or entry, and `could not be read`** mean that something in the marketplace has an unexpected shape. If the report also says that the marketplace clone is behind, a pull may fix it. Otherwise its owner has to, unless the reason names `known_marketplaces.json`, which is on this machine. It does not mean that a plugin was dropped, so do not offer an uninstall. **`local error`** is this machine's own disk, and names the path.
 
 **`compared with an earlier copy`** means that the lookup failed, and an older copy of the marketplace was on disk. There may be updates that it does not name, and the rest of what was compared that way is not counted as current. If a line shows a latest version older than the installed one, the plugin was updated after that copy was made, so ignore the line.
 

@@ -261,6 +261,10 @@ printf '%s\n' "$mf" > "$M/plugins/ver/.claude-plugin/plugin.json"
 bad "a damaged plugin.json is not checked, never outdated: '$mf'" '{"name":"mk","plugins":[{"name":"ver","source":"./plugins/ver"},{"name":"unv","source":"./plugins/unv"},{"name":"gone","source":"./plugins/other"}]}' 'ver@mk (damaged '
 if printf '%s' "$out" | grep -q 'ver@mk .*→'; then ck 1 "offered as an update: $out"; else ck 0 "and is not offered as an update"; fi
 done
+bad "a plugin whose folder is missing is not checked, never current" '{"name":"mk","metadata":{"pluginRoot":"./plugins"},"plugins":[{"name":"ver","source":"ver"},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk (no folder ver in the marketplace)'
+manifest "$M/plugins/ver" ver 1.1.0; printf '\xef\xbb\xbf%s' "$(cat "$M/plugins/ver/.claude-plugin/plugin.json")" > "$M/plugins/ver/.claude-plugin/plugin.json"
+bad "a plugin.json that starts with a byte-order mark is read" '{"name":"mk","plugins":[{"name":"ver","source":"./plugins/ver"},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk 1.0.0 → 1.1.0'
+bad "a catalog nested too deep to read is not checked" "$(printf '[%.0s' $(seq 200000))" 'mk (no readable catalog)'
 bad "a damaged version in the catalog is not checked" '{"name":"mk","plugins":[{"name":"ver","version":["1"],"source":{"source":"github","repo":"x/cg"}},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk (damaged version'
 for en in '{"nmae":"ver"}' '"ver"' '{"name":["ver"]}'; do
 bad "a damaged entry does not read as a dropped plugin: $en" '{"name":"mk","plugins":['"$en"',{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk (not found in a catalog with damaged entries'
@@ -286,7 +290,7 @@ done
 # A clone whose own catalog is damaged, and whose upstream has the fix: the pull is still named.
 git -C "$D" update-ref refs/keep HEAD; echo '{nope' > "$D/.claude-plugin/marketplace.json"; commit "$D" broken >/dev/null
 out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
-if printf '%s' "$out" | grep -q 'dir (no readable catalog)' && printf '%s' "$out" | grep -q "git -C $D pull --ff-only"; then ck 0 "a damaged catalog does not hide that the clone is behind"; else ck 1 "pull lost: $out"; fi
+if printf '%s' "$out" | grep -q 'dir (no readable catalog)' && printf '%s' "$out" | grep -q "git -C $D pull --ff-only" && printf '%s' "$out" | grep -q 'claude plugin update dp@dir'; then ck 0 "a damaged catalog does not hide that the clone is behind"; else ck 1 "pull lost: $out"; fi
 git -C "$D" reset -q --hard refs/keep
 # An external lookup that raises is still not checked in the next session.
 cp "$T/src/ext/.claude-plugin/marketplace.json" "$T/ext.keep"
@@ -299,7 +303,7 @@ cp "$T/ext.keep" "$T/src/ext/.claude-plugin/marketplace.json"; commit "$T/src/ex
 cp "$G/plugins/known_marketplaces.json" "$T/known.bad"
 sed -i.bak 's|"directory","path":"[^"]*"|"directory","path":5|' "$G/plugins/known_marketplaces.json"
 out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
-if printf '%s' "$out" | grep -q 'ver@mk 1.0.0 → 1.1.0' && printf '%s' "$out" | grep -q 'not checked.*dir ('; then ck 0 "a damaged marketplace source does not stop the others"; else ck 1 "known: $out $(tail -1 "$T/err")"; fi
+if printf '%s' "$out" | grep -q 'ver@mk 1.0.0 → 1.1.0' && printf '%s' "$out" | grep -q 'dir (damaged entry in known_marketplaces.json)'; then ck 0 "a damaged marketplace source does not stop the others"; else ck 1 "known: $out $(tail -1 "$T/err")"; fi
 cp "$T/known.bad" "$G/plugins/known_marketplaces.json"; rm -f "$G/plugins/known_marketplaces.json.bak"
 echo x > "$T/notadir"
 out="$(CLAUDE_PLUGIN_DATA="$T/notadir" run | msg)"
