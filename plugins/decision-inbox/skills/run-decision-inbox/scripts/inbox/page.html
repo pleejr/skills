@@ -134,7 +134,7 @@ function drawList() {
   if (!cards.length) nav.append(el('p', {className: 'empty'}, 'No session is waiting on you.'))
 }
 function drawCard() {
-  const c = find(), main = $('main'), id = c ? key(c) + c.kind + c.unconfirmed : ''
+  const c = find(), main = $('main'), id = c ? key(c) + c.kind + c.unconfirmed : cards.length ? 'pick' : ''
   if (id === drawn && !(c && $('#moved'))) return  // Leave a half-written answer alone.
   if (!c && current) return retire()
   drawn = id
@@ -163,6 +163,7 @@ function drawCard() {
       close.title = drafted ? 'Send or clear your answer first' : ''
     }
     buttons.forEach((b, i) => b.setAttribute('aria-pressed', draft.pick === i))
+    box.readOnly = busy  // What is typed during a send would be cleared with the draft.
     send.disabled = busy || !find() || !drafted
   }
   choices.forEach((o, i) => {

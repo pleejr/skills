@@ -97,6 +97,8 @@ class Board:
                 raise Refused(502, f"Nothing was sent. {error}") from error
             arrived = self._gone(session) if leaves else self._arrived(session, bookmark, sent)
             # An unconfirmed card stays, since the session may still be waiting.
+            if arrived:
+                self._unconfirmed.pop(session_id, None)
             if not (arrived and leaves):  # A conversation resumed here later is waiting again.
                 (self._answered if arrived else self._unconfirmed)[session_id] = message_id
             self._outcome(session, message_id, sent, "arrived" if arrived else "unconfirmed" + unclear)

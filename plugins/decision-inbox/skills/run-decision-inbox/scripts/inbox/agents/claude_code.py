@@ -11,8 +11,9 @@ CHUNK = 512 * 1024
 # Recorded as "user", but written by the harness: slash commands, "!" commands and notices.
 HARNESS = re.compile(r"\s*<(?:command-|local-command-|bash-|task-notification|system-reminder)")
 COMMAND = re.compile(r"<command-name>(.*?)</command-name>(?:\s*<command-args>(.*?)</command-args>)?", re.S)
-# The verdict that ends wiki-engine's distill skill. Quoted, listed, or fenced, it is about another session.
-DISTILLED = re.compile(r"^(?:\*\*)?SAFE TO CLOSE(?:\*\*)?\s*[—–:.,-]", re.M)
+# The verdict that ends wiki-engine's distill skill, in that skill's own form. Sessions that only
+# paused write "SAFE TO CLOSE:", and a quoted, listed, or fenced verdict is about another session.
+DISTILLED = re.compile(r"^(?:\*\*)?SAFE TO CLOSE(?:\*\*)?\s*[—–-]", re.M)
 NOT_DISTILLED = re.compile(r"^[\s*>`-]*NOT SAFE TO CLOSE\b", re.M)
 PASTED = re.compile(r"</?pasted_content[^>]*>")
 
