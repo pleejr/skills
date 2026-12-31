@@ -18,6 +18,7 @@ From the source change alone, tell whoever approves the apply:
 - **Each address,** spelled out: `module.api_dev.aws_cloudwatch_metric_alarm.elb_5xx[0]`, not "the alarm".
 - **Its action:** create, update, replace, or destroy.
 - **For updates, which attributes move.** "3 to change" is where a vague prediction fails unnoticed.
+- **Root outputs that change,** if any.
 
 The totals follow from that list. They are not the prediction.
 
@@ -46,8 +47,11 @@ tofu plan -lock=false -out="$plan_dir/tfplan" && tofu show -json "$plan_dir/tfpl
 python3 "${CLAUDE_SKILL_DIR}/scripts/read-plan.py" "$plan_dir/plan.json"
 ```
 
-It lists each address with an action, then each attribute that moves in an update, what forces a replacement where the plan names it, and the root outputs that change. A resource that only moved shows as `(moved from …)`. This turns "3 target groups change" into "only `health_check.timeout` moves, so nothing restarts".
+It lists each address with an action, then each attribute that moves in an update, what forces a replacement where the plan names it, and the root outputs that change. A resource that only moved shows as `(moved from …)`, and an old copy left by a failed replacement as `(deposed …)`. This turns "3 target groups change" into "only `health_check.timeout` moves, so nothing restarts".
 
+- **An output is shown by name only.** The name is enough for one that was predicted. **One that was not is unexplained.** Look for its value in the full plan.
+- **`actions that will run`** and **`left for a later plan`** count as addresses. Predict them, or explain them.
+- **`this plan is not complete`** means that another plan and apply must follow. Read that one as well.
 - **`<unknown until apply>`**, or `<sensitive: unknown until apply>`, means unverified. Never report it as no change.
 - **`<sensitive: changed>`** names the marked attribute and not the keys inside it. It counts as read on an attribute that was predicted. On any other, it is unexplained.
 - **`no attribute value moved`** under an update: as a rule, only the mark for sensitive moved.

@@ -6,6 +6,7 @@ work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 fail=0
 has() { if grep -qF -- "$2" <<<"$out"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 hasnt() { if grep -qF -- "$2" <<<"$out"; then echo "FAIL $1"; fail=1; else echo "ok   $1"; fi; }
+count() { if [ "$(grep -cF -- "$3" <<<"$out")" = "$2" ]; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 
 python3 - "$work" <<'PY'
 import json, os, sys
@@ -14,6 +15,8 @@ policy = {"Statement": [{"Effect": "Allow", "Action": ["s3:GetObject"], "Resourc
 wider = json.loads(json.dumps(policy)); wider["Statement"][0]["Effect"] = "Deny"
 plan = {"format_version": "1.2", "planned_values": {},
   "output_changes": {"url": {"actions": ["update"], "before": "hunter2m", "after": "hunter2n"}, "same": {"actions": ["no-op"]}},
+  "action_invocations": [{"address": "action.x.restart"}], "complete": False,
+  "deferred_changes": [{"reason": "provider_config_unknown", "resource_change": {"address": "a.later"}}],
   "resource_changes": [
   rc("a.same", ["no-op"], before={}, after={}),
   rc("a.imported", ["no-op"], before={}, after={}, importing={"id": "x"}),
@@ -21,6 +24,16 @@ plan = {"format_version": "1.2", "planned_values": {},
      replace_paths=[["n"], ["s", {"pw": "hunter2g"}], ["set", "hunter2h"], ["list", "hunter2i"], ["list", -5], ["list", 0]]),
   {**rc("a.moved", ["no-op"], before={}, after={}), "previous_address": "a.old"},
   rc("a.keys", ["update"], before={"m": {"hunter2j": "x"}}, after={"m": {"hunter2k": "y"}}, before_sensitive={"m": True}, after_sensitive={"m": True}),
+  rc("a.after_mark", ["delete", "create"], before={}, after={}, after_sensitive={"new": True}, replace_paths=[["new", "hunter2o"]]),
+  rc("a.shrunk", ["delete", "create"], before={}, after={}, before_sensitive={"d": [{"pw": True}, {"pw": True}]}, after_sensitive={"d": [{"pw": True}]}, replace_paths=[["d", 1, "size"]]),
+  {**rc("a.deposed", ["delete"], before={}, after=None), "deposed": "abc123"},
+  rc("a.sibling", ["update"], before={"l": {"app": "hunter2p", "app.io/name": "one", "apple": "red"}}, after={"l": {"app": "hunter2q", "app.io/name": "two", "apple": "green"}},
+     before_sensitive={"l": {"app": True}}, after_sensitive={"l": {"app": True}}),
+  rc("a.twin", ["update"], before={"o": {"a.b": "same", "a": {"b": "one"}}}, after={"o": {"a.b": "same", "a": {"b": "two"}}}),
+  rc("a.two_states", ["update"], before={"q": {"hunter2r": 1, "hunter2s": 1, "hunter2t": 1}}, after={"q": {"hunter2r": 2, "hunter2s": 2}}, after_unknown={"q": {"hunter2t": True}},
+     before_sensitive={"q": {"hunter2r": True}}, after_sensitive={"q": True}),
+  rc("a.unknown_map", ["update"], before={"u": {"k1": 1, "k2": 2}}, after={}, after_unknown={"u": True}),
+  rc("a.filled", ["update"], before={"e": {}, "f": {}}, after={"e": {"z": 1}, "f": []}),
   rc("a.late_secret", ["update"], before={"pw": "hunter2l"}, after={}, after_unknown={"pw": True}, before_sensitive={"pw": True}),
   rc("a.new_policy", ["update"], before={"doc": None}, after={"doc": "{}"}),
   rc("a.retyped", ["update"], before={"flag": 1}, after={"flag": True}),
@@ -43,14 +56,14 @@ json.dump(plan, open(os.path.join(sys.argv[1], "plan.json"), "w"))
 json.dump({**plan, "errored": True}, open(os.path.join(sys.argv[1], "errored.json"), "w"))
 json.dump({**plan, "resource_changes": [{"address": "a.broken"}]}, open(os.path.join(sys.argv[1], "broken.json"), "w"))
 json.dump({**plan, "resource_changes": [rc("a.n", ["update"], replace_paths=5)]}, open(os.path.join(sys.argv[1], "number.json"), "w"))
-json.dump({**plan, "resource_changes": None}, open(os.path.join(sys.argv[1], "none.json"), "w"))
+json.dump({**plan, "resource_changes": None, "output_changes": None, "action_invocations": None}, open(os.path.join(sys.argv[1], "none.json"), "w"))
 json.dump({**plan, "output_changes": {"url": {}}}, open(os.path.join(sys.argv[1], "output.json"), "w"))
 json.dump({"values": {}}, open(os.path.join(sys.argv[1], "state.json"), "w"))
 PY
 
 out="$(python3 "$here/read-plan.py" "$work/plan.json")"; code=$?
 [ "$code" = 0 ] && echo "ok   exit 0" || { echo "FAIL exit $code"; fail=1; }
-has   "counts the addresses"            "17 address(es) with an action"
+has   "counts the addresses"            "25 address(es) with an action"
 hasnt "leaves out a no-op"              "a.same"
 has   "keeps an import"                 "a.imported (import)"
 has   "shows a replacement"             "delete+create  a.replaced"
@@ -59,6 +72,23 @@ has   "hides an element in a path"       "replaced because of: s.<element>"
 has   "and one that is a marked value"   "replaced because of: set.<element>"
 has   "and one in a list that holds a mark" "replaced because of: list.<element>"
 has   "but names a plain index"         "replaced because of: list.0"
+hasnt "and not a number that is a value" "list.-5"
+has   "reads the marks after as well"    "replaced because of: new.<element>"
+has   "names an index one side lacks"    "replaced because of: d.1.size"
+has   "tells a deposed object apart"     "a.deposed (deposed abc123, not the live object)"
+has   "keeps a dotted sibling of a mark" '.l["app.io/name"]: "one" -> "two"'
+has   "and one that only starts like it" '.l.apple: "red" -> "green"'
+has   "keeps two keys that read alike"   '.o.a.b: "one" -> "two"'
+count "one line for each state of a mark" 2 ".q: <sensitive: "
+count "one line for an unknown map"      1 ".u: <unknown until apply>"
+hasnt "and none for its keys"            ".u.k1"
+has   "shows what an empty map gained"   '.e.z: "<absent>" -> 1'
+hasnt "without calling the map absent"   ".e: "
+has   "but shows a map become a list"    ".f: {} -> []"
+has   "lists the actions"                "actions that will run"
+has   "lists the actions"                "action.x.restart"
+has   "lists what is deferred"           "a.later  provider_config_unknown"
+has   "says when the plan is partial"    "this plan is not complete"
 has   "shows a move"                    "no-op  a.moved (moved from a.old)"
 has   "hides the keys of a marked map"  ".m: <sensitive: changed>"
 has   "marks an unresolved secret"      ".pw: <sensitive: unknown until apply>"
