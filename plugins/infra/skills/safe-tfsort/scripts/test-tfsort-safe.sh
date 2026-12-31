@@ -7,6 +7,10 @@ work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 
+# The result must not depend on which of terraform and tofu this machine has.
+mkdir "$work/bin"; printf '#!/bin/sh\nexit 0\n' >"$work/bin/terraform"; chmod +x "$work/bin/terraform"
+export PATH="$work/bin:$PATH"
+
 cat >"$work/stub" <<'PY'
 #!/usr/bin/env python3
 import re, sys
