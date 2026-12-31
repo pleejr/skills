@@ -91,7 +91,7 @@ case "$mode" in
       echo "statusline: replacing $current (saved for unwire)"
     fi
     if [ "$is_ours" = 1 ]; then
-      filter='.statusLine.command = $cmd'
+      filter='.statusLine.type = "command" | .statusLine.command = $cmd'
     else
       filter='.statusLine = {type: "command", command: $cmd}'
       INTERVAL="${INTERVAL:-1}"
