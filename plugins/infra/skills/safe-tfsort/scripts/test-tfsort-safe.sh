@@ -52,4 +52,29 @@ check "a block comment at the top stays whole" '[ "$(sed -n 3p "$work/c.tf")" = 
 printf '%s\n' 'locals {' '  a = 1' '' '  b = 2' '}' 'variable "zebra" {' '}' '' 'variable "alpha" {' '}' >"$work/l.tf"
 run "$work/l.tf" >/dev/null
 check "another block at the top stays whole" '[ "$(sed -n 1,5p "$work/l.tf" | tr "\n" "|")" = "locals {|  a = 1||  b = 2|}|" ]'
+# A brace in a heredoc ends the block early for a line-based parser. The stub reads the
+# heredoc, so the blocks it finds in the rebuilt file are not the same.
+cat >"$work/heredoc-stub" <<'PY'
+#!/usr/bin/env python3
+import sys
+blocks, block, end = [], None, None
+for line in open(sys.argv[1]).read().split("\n"):
+    if block is None and line.startswith(("variable ", "output ")):
+        block = []
+    if block is None:
+        continue
+    block.append(line)
+    if end:
+        end = None if line.strip() == end else end
+    elif "<<" in line:
+        end = line.split("<<")[1].strip("-")
+    elif line.startswith("}"):
+        blocks.append("\n".join(block)); block = None
+open(sys.argv[1], "w").write("\n\n".join(sorted(blocks)) + "\n")
+PY
+chmod +x "$work/heredoc-stub"
+printf '%s\n' '# c' 'variable "beta" {' '}' '' 'variable "alpha" {' '  description = <<EOT' 'ends with }' 'EOT' '  type = string' '}' >"$work/h.tf"
+cp "$work/h.tf" "$work/h.orig"
+out="$(python3 "$here/tfsort_safe.py" --tfsort-bin "$work/heredoc-stub" "$work/h.tf")"; code=$?
+check "a block that would land inside a heredoc is reverted" '[[ $code = 1 && $out == *"same blocks"* ]] && cmp -s "$work/h.tf" "$work/h.orig"'
 exit "$fail"

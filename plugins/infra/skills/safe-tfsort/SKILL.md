@@ -7,11 +7,11 @@ summary: Sort Terraform variable and output blocks alphabetically without losing
 
 # Sort Terraform blocks without losing comments
 
-**Use the wrapper, never bare `tfsort`.** Some versions, 0.7.1 among them, silently deleted commented-out blocks and section comments. Version 0.7.5 kept them in every layout tried on 2026-12-30, but the installed version differs between machines. The wrapper writes a file only when every line that is not blank survives.
+**Use the wrapper, never bare `tfsort`.** Some versions, 0.7.1 among them, silently deleted commented-out blocks and section comments. Version 0.7.5 kept them in every layout tried on 2026-12-30, but the installed version differs between machines. The wrapper writes a file only when every line that is not blank survives, and the same blocks are still in it.
 
 ## 1. Run it
 
-Format first. The wrapper compares lines exactly, so a file that was never formatted is reported as `REVERTED` for its spacing alone.
+Format first. The wrapper compares lines exactly, so a file that was never formatted is often reported as `REVERTED` for its spacing alone.
 
 ```bash
 S="${CLAUDE_SKILL_DIR}/scripts/tfsort_safe.py"
@@ -32,8 +32,8 @@ find . -maxdepth 3 -type f \( -name 'variables*.tf' -o -name 'outputs*.tf' \) -p
 |---|---|---|
 | `ok` | already sorted | none |
 | `sorted` | sorted, nothing lost | none |
-| `restored` | `tfsort` dropped comments, and the wrapper put them back with the block they preceded | check that each comment sits in the right place. A `#` header that touches the first block, with no blank line between, moves with that block |
-| `REVERTED` | sorting would lose the listed lines, or give invalid HCL; **the file was left as it was** | see below |
+| `restored` | `tfsort` dropped comments, and the wrapper put them back with the block they preceded | check that each comment sits in the right place. `#` lines that touch the first block, with no blank line between, move with that block, even if they were meant as the file's header. A `/* */` comment there stays at the top |
+| `REVERTED` | sorting would lose the listed lines, give invalid HCL, or put one block inside another; **the file was left as it was** | see below |
 | `ERROR` | `tfsort` failed or the file could not be read, often because the HCL was already invalid | report it; the file was left as it was |
 
 It exits 0 when every file was handled, 1 when any was reverted or failed, and 2 when `tfsort` is missing.
@@ -47,4 +47,4 @@ It exits 0 when every file was handled, 1 when any was reverted or failed, and 2
 
 ## If you change the wrapper
 
-Keep its one rule: never write a file whose lines, blank ones aside, differ from the original's. `scripts/test-tfsort-safe.sh` checks it.
+Keep its one rule: never write a file whose lines, blank ones aside, differ from the original's, or whose blocks do. `scripts/test-tfsort-safe.sh` checks it.

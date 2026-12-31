@@ -47,7 +47,8 @@ def document(value):
 
 def text_document(value):
     """True for a string with several lines, or one that looks like a document but is not JSON."""
-    return isinstance(value, str) and ("\n" in value or value.lstrip()[:1] in ("{", "["))
+    return (isinstance(value, str) and document(value) is None
+            and ("\n" in value or value.lstrip()[:1] in ("{", "[")))
 
 
 def walk(path, before, after):
@@ -81,7 +82,7 @@ def show_update(change):
             print(f"    {path}: <unknown until apply>")
             shown += 1
             continue
-        if old == new:
+        if type(old) is type(new) and old == new:
             continue
         shown += 1
         if under(path, secret):
@@ -115,10 +116,14 @@ def main():
         print("read-plan: the plan errored, so it is incomplete", file=sys.stderr)
         return 1
 
-    listed = plan.get("resource_changes") or []
+    listed = plan.get("resource_changes")
+    listed = [] if listed is None else listed
     if not isinstance(listed, list) or not all(
             isinstance(rc, dict) and "address" in rc and isinstance(rc.get("change"), dict)
-            and isinstance(rc["change"].get("actions"), list) for rc in listed):
+            and isinstance(rc["change"].get("actions"), list)
+            and all(isinstance(a, str) for a in rc["change"]["actions"])
+            and all(isinstance(p, list) for p in rc["change"].get("replace_paths") or [])
+            for rc in listed):
         print("read-plan: an entry in resource_changes has no address or change", file=sys.stderr)
         return 2
     changes = [rc for rc in listed
@@ -128,7 +133,7 @@ def main():
         mark = " (import)" if rc["change"].get("importing") else ""
         print(f"  {'+'.join(rc['change']['actions'])}  {rc['address']}{mark}")
         for path in rc["change"].get("replace_paths") or []:
-            print(f"    replaced because of: {'.'.join(str(part) for part in path)}")
+            print(f"    replaced because of: {'.'.join(str(p) if isinstance(p, (str, int)) else '<element>' for p in path)}")
     updates = [rc for rc in changes if rc["change"]["actions"] == ["update"]]
     if updates:
         print("\nattributes that move")

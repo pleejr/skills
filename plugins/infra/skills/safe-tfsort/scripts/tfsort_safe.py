@@ -14,7 +14,9 @@ non-blank line of the original is preserved.** It does this by:
   3. If tfsort lost content -> reconstruct a sorted file that reuses tfsort's
      ORDER but re-attaches each block's ORIGINAL leading comments (so a lost
      comment travels with the block it preceded — its "owning" block).
-  4. Re-verify the reconstruction preserves all content. If yes -> write it.
+  4. Re-verify the reconstruction: it preserves all content, it is valid HCL, and
+     sorting it again gives tfsort's own output, so it still holds the same
+     blocks. If yes -> write it.
   5. If content still can't be fully accounted for -> DO NOT write. Report the
      unrecoverable lines and leave the file untouched (revert).
 
@@ -40,7 +42,8 @@ BLOCK_START = re.compile(r'^\s*(variable|output)\s+"([^"]+)"\s*\{')
 def brace_delta(line):
     """Net '{' minus '}' on a line, ignoring braces inside "..." strings and
     after `#` / `//` comments. Handles the common cases (default = "}", URLs with
-    #, etc.) that defeat a naive count. Heredocs are not parsed (rare in vars)."""
+    #, etc.) that defeat a naive count. Heredocs and /* */ are not parsed: a block
+    cut short by one is caught by the second sort in process_file."""
     depth = 0
     in_str = False
     escaped = False
@@ -88,7 +91,7 @@ def parse_units(text):
 
     Returns (header, units, trailer) where:
       header  : list[str] trivia (comments/blanks) before the first sortable block,
-                except the comment directly attached to it
+                except the # or // lines directly attached to it
       units   : list of {'kind','name','lead':list[str],'body':list[str]}
                 'lead' is the contiguous trivia between the previous block and this one
       trailer : list[str] trivia after the last block
@@ -259,6 +262,18 @@ def process_file(path, tfsort_bin, dry_run):
 
     still_missing = missing_lines(original, rebuilt)
     if not still_missing and is_structurally_sound(rebuilt):
+        # every line can survive in valid HCL while a block sits inside another
+        # block's heredoc or comment; tfsort then sees different blocks
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                probe = os.path.join(td, "rebuilt.tf")
+                with open(probe, "w") as fh:
+                    fh.write(rebuilt)
+                same_blocks = run_tfsort(tfsort_bin, probe) == sorted_out
+        except Exception:  # noqa: BLE001
+            same_blocks = False
+        if not same_blocks:
+            return "reverted", "the rebuilt file would not hold the same blocks"
         if not dry_run:
             with open(path, "w") as fh:
                 fh.write(rebuilt)
