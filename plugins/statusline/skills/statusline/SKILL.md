@@ -56,7 +56,7 @@ It appears only when both variables reach the session, for example from an `expo
 |---|---|
 | A countdown | time left since the last login it knows of |
 | Amber `login soon` | the last hour. It starts nothing, since logging in now would reuse the session and not extend it |
-| Red `sso expired` | a live check failed. A sign-in failure or incomplete SSO settings turn it red, never a network fault |
+| Red `sso expired` | a live check failed. A sign-in failure or incomplete SSO settings turn it red, never a network fault. `aws` commands may still work for a while on cached credentials, which the check leaves out on purpose |
 | Dim `sso ok` | the check passes, but the login time is unknown or older than the assumed length |
 | Nothing | no login in date is known, and the latest check has not passed: there is no result yet, the network failed, the profile name is wrong, or `aws` is missing |
 
