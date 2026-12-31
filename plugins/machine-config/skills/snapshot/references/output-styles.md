@@ -20,7 +20,7 @@ The config repo belongs to one boundary, and cannot carry a style between a work
 
 A style is edited where it is used. Autosave then saves it under `machines/<host>/`, which no other machine reads, and the next `apply.sh` here refuses the file as a local edit. So the machine that improved a style stops getting updates for it, until it is promoted.
 
-`--promote` runs the same guards on the way in, and refuses a name that is in both stores.
+`--promote` runs the same guards on the way in, and refuses a name that is in both stores. It also records the local copy as installed by this machine. From then on the script may update it, or remove it when the `craft` plugin ships that style. So a promote that is undone in the store has to be undone in the record too.
 
 ## At session start
 
@@ -32,7 +32,7 @@ With the plugin, `session-hook.sh` runs both. Without it, they are links in `ses
 
 ## With the `craft` plugin on
 
-Claude Code loads the skills store's styles itself, as `craft:<name>`, so `Briefing` becomes `craft:Briefing`. A second copy would list each style twice. `apply.sh` therefore stops copying that store. It removes a copy only if this machine installed it and nobody edited it.
+Claude Code loads the skills store's styles itself, as `craft:<name>`, so `Briefing` becomes `craft:Briefing`. A second copy would list each style twice. `apply.sh` therefore stops copying that store. It removes a copy, with no backup, only if this machine installed or promoted it and nobody edited it since.
 
 It prints the new name but **does not change `outputStyle`**, which may sit in a project's settings. An old name falls back to the default style with no error, and the session-start hook says so first.
 
