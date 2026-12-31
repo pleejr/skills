@@ -15,7 +15,7 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/peer-addr.py"
 
 ## The peer is up, but nothing arrives
 
-- **The trust prompt** is the usual cause. Trust is recorded for each exact path in `.claude.json` (in `$CLAUDE_CONFIG_DIR` if set, else `~`), and a subdirectory does not inherit it. `herdr agent get <name>` shows `blocked`. Only the user may answer it: `herdr agent focus <name>` takes them there.
+- **The trust prompt** is the usual cause. Trust is recorded in `.claude.json` (in `$CLAUDE_CONFIG_DIR` if set, else `~`): in a repository, for the root of the main checkout, which covers its subfolders and worktrees; elsewhere, for the folder and its subfolders. A repository nested in a trusted folder needs its own answer. `herdr agent get <name>` shows `blocked`. Only the user may answer it: `herdr agent focus <name>` takes them there.
 - **An old version.** Before 2.1.224 there is no socket. `claude --resume <sessionId>` in a new pane fixes it and keeps the history.
 - **A current version with no socket.** Messaging is switched off, the socket failed to open, or the session is a minimal one.
 - **This harness only reaches its own agents.** The signs: `peer-addr.py --me` finds no socket for this session, a healthy peer returns `No agent named 'X' is reachable`, and there is no `ListAgents` tool. Sending again will not help. Tell the user, and drive the fleet through herdr as in `mixed-fleets.md`, one way and by polling.

@@ -31,7 +31,7 @@ Name a space only when asked, by the user or by a skill that calls this one. Wri
 herdr-name set "<LABEL>" "<TOPIC>"
 ```
 
-A `rename failed` line means that the space kept its old name.
+A `rename failed` line means that the space kept its old name, and `topic failed` that it kept its old topic.
 
 ## Writing the label
 
