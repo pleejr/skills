@@ -96,7 +96,7 @@ python3 scripts/trigger_eval.py --skill <plugin>:<name> --mid-task-set reference
 5. **Read the total, not single prompts.** At two runs, one prompt moves by chance.
 6. **Save the raw output** in `references/trigger-eval-results/`.
 
-**While a candidate is scored, it replaces the installed skill** for every session on the machine. Run one test at a time, let it finish, and check afterwards that the installed file is back.
+**While a candidate is scored, it replaces the installed skill** for every session on the machine. Run one test at a time, do not edit the skill meanwhile, let the run finish, and check afterwards that the installed file is back.
 
 **Prompt tests cannot act; mid-task tests can.** A prompt-test session gets only read tools and no connectors, because it inherits the machine's allow rules and would otherwise carry out "release this to production". Mid-task sessions keep `Bash`, `Edit`, and `Write`, though no connectors, so never write a mid-task item that points at a real system.
 

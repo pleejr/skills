@@ -109,7 +109,7 @@ def stop_session(p):
     A session runs its Bash commands in process groups of their own, so killing its group is
     not enough. Freeze what is found and look again until nothing new appears, so that a command
     that is just starting is found too. Then kill it all: once the session is gone, nothing
-    links the others to it. A background command whose own shell has already ended is not found.
+    links the others to it. A command whose own parent has already ended is not found.
     """
     if p.returncode is not None:
         return  # reaped: the process ID may belong to another program by now
@@ -454,14 +454,30 @@ def candidate_text(text, name, desc=None):
             # In quotes: a bare ": " in the text is not YAML. Claude Code repairs that, but not
             # beside a field folded over several lines, and then it drops the whole skill.
             keys[i] = f"description: {json.dumps(desc.strip(), ensure_ascii=False)}\n"
+    if desc and not any(block.startswith("description:") for block in keys):
+        keys.append(f"description: {json.dumps(desc.strip(), ensure_ascii=False)}\n")
     return "---" + "".join(keys) + "---" + body
 
 
 def discard(folder):
     """Remove a folder of ours, even when a skill was copied into it with read-only folders."""
     for root, _, _ in os.walk(folder):
-        os.chmod(root, 0o700)
+        try:
+            os.chmod(root, 0o700)
+        except OSError:
+            pass  # a session's thread removed it first
     shutil.rmtree(folder, ignore_errors=True)
+
+
+def contents(folder):
+    """Every file below the folder, to tell later whether something changed one. Compiled Python is not counted."""
+    found = {}
+    for root, _, files in os.walk(folder):
+        for name in files:
+            path = pathlib.Path(root, name)
+            if "__pycache__" not in path.parts:
+                found[str(path.relative_to(folder))] = os.readlink(path) if path.is_symlink() else path.read_bytes()
+    return found
 
 
 def main():
@@ -491,6 +507,9 @@ def main():
         # query then scores as a non-trigger.
         ap.error("--description must be one line (did a search match more than the frontmatter?)")
 
+    if a.description and re.fullmatch(r"[>|][-+0-9]*", a.description.strip()):
+        ap.error("--description is only the mark of a folded description; pass its text on one line")
+
     eval_set = json.loads(pathlib.Path(a.eval_set).read_text()) if a.eval_set else []
     mid_set = json.loads(pathlib.Path(a.mid_task_set).read_text()) if a.mid_task_set else []
     control = a.control
@@ -498,21 +517,16 @@ def main():
         control = next(i["query"] for i in eval_set if i["should_trigger"])
 
     live = resolve_live(a.skill)
-    if not (live / "SKILL.md").is_file():
-        sys.exit(f"trigger_eval: no SKILL.md at {live}")
-    # One run at a time for all skills beside this one. A second run would back up the first
-    # one's candidate as the original, and put that back. The lock ends with this process.
-    lock = os.open(live.parent, os.O_RDONLY)
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        sys.exit(f"trigger_eval: another run is testing a skill in {live.parent}; wait for it to end")
-    target, staged = a.skill, live
-    if a.as_name:
-        target = (a.skill.split(":")[0] + ":" if ":" in a.skill else "") + a.as_name
-        staged = live.parent / a.as_name
-        if os.path.lexists(staged):
-            sys.exit(f"trigger_eval: {staged} already exists — a candidate name must be unused")
+    # One run at a time for all skills beside this one, and beside the folder it may be a link to.
+    # A second run would back up the first one's candidate as the original, and put that back.
+    # The locks end with this process.
+    for place in {live.parent.resolve(), live.resolve().parent}:
+        if not place.is_dir():
+            sys.exit(f"trigger_eval: no SKILL.md at {live}")
+        try:
+            fcntl.flock(os.open(place, os.O_RDONLY), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            sys.exit(f"trigger_eval: another run is testing a skill in {place}; wait for it to end")
     # The installed skill is set aside by renaming it, never copied and deleted, so it comes back
     # exactly as it was, a link included. The folder for it is outside skills/, where nothing
     # loads it, and on the same disk. Whether it has to be put back is read from the disk.
@@ -520,14 +534,29 @@ def main():
     for left in home.glob(".trigger-eval-*/original"):
         sys.exit(f"trigger_eval: a run that was cut off left the installed skill at {left}; "
                  "move it back to its place, then remove that folder")
+    if not (live / "SKILL.md").is_file():
+        sys.exit(f"trigger_eval: no SKILL.md at {live}")
+    target, staged = a.skill, live
+    if a.as_name:
+        target = (a.skill.split(":")[0] + ":" if ":" in a.skill else "") + a.as_name
+        staged = live.parent / a.as_name
+        if os.path.lexists(staged):
+            sys.exit(f"trigger_eval: {staged} already exists — a candidate name must be unused")
     raw = (live / "SKILL.md").read_bytes()
     hold = work = original = None
     swapping = False
+    made_with = {}   # the candidate's files as they were installed
+    keep = []        # what the run must not delete
 
     def put_back():
+        if swapping and staged != live and os.path.lexists(live) and not same():
+            os.rename(live, hold / "stray")  # something made a new folder at the old name
+            keep.append(f"a folder that appeared at {live} during the run is now {hold / 'stray'}")
         if os.path.lexists(original):
             if os.path.lexists(staged):
                 os.rename(staged, hold / "used")
+                if contents(hold / "used") != made_with:
+                    keep.append(f"files of the skill were changed during the run; the changed copy is {hold / 'used'}")
             os.rename(original, live)
         elif swapping and not same():
             # The original is gone. The candidate differs from it in SKILL.md only.
@@ -543,6 +572,7 @@ def main():
 
     def cleanup():
         """Put the installed skill back, and trust it only once its SKILL.md is the old one."""
+        trouble = ""
         if hold:
             try:
                 put_back()
@@ -551,10 +581,13 @@ def main():
                 trouble = str(e)
             if trouble:
                 print(f"trigger_eval: RESTORE FAILED for {live}: {trouble}. Look in {hold}", file=sys.stderr)
-            else:
+            elif not keep:
                 discard(hold)
+            for note in keep:
+                print(f"trigger_eval: {note}", file=sys.stderr)
         if work:
             discard(work)
+        return not trouble
 
     def killed(signum, _frame):
         # `finally` does not run on a signal, and unwinding would wait for every
@@ -589,6 +622,7 @@ def main():
             (candidate / "SKILL.md").unlink()  # it may be a link to a file that is not ours
             (candidate / "SKILL.md").write_text(
                 candidate_text(raw.decode().replace("\r\n", "\n"), target.split(":")[-1], a.description))
+            made_with.update(contents(candidate))
             swapping = True
             os.rename(live, original)
             os.rename(candidate, staged)
@@ -617,7 +651,9 @@ def main():
                 print(json.dumps({"instrument": "FAILURE", "mode": "mid-task",
                                   "detector_control": det["task"][:200],
                                   "detector_runs": dres,
-                                  "note": "the detector control did not produce a routed outcome, so this run "
+                                  "note": "every control session failed, such as at a usage limit — nothing was measured"
+                                          if all(r["outcome"] == "unmeasured" for r in dres) else
+                                          "the detector control did not produce a routed outcome, so this run "
                                           "cannot distinguish a description that never fires from a harness that "
                                           "cannot see it firing — no results reported"}, indent=1))
                 return 2
@@ -661,7 +697,8 @@ def main():
         print(json.dumps({"instrument": "FAILURE", "note": f"{e}; nothing was scored"}, indent=1))
         return 2
     finally:
-        cleanup()
+        if not cleanup():
+            sys.exit(1)
 
 
 if __name__ == "__main__":
