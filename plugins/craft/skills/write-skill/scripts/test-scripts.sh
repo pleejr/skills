@@ -178,6 +178,29 @@ P
 env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED=demo-skill python3 "$T/early.py" "$HERE" \
   --skill demo-skill --eval-set "$T/set.json" --runs 1 --as-name new-demo >/dev/null 2>&1
 grep -q mine "$SKILL" && ok "a skill that was not swapped yet is left alone" || { bad "a skill was moved before the swap"; mkdir -p "$T/cfg/skills/demo-skill"; }; cp "$T/original" "$SKILL"; rm -rf "$T"/cfg/.trigger-eval-*
+for name in "" new-demo; do
+  DURING='rm -rf .trigger-eval-*'; ROUTED="${name:-demo-skill}"; out="$(ev --description SWEPT ${name:+--as-name "$name"} 2>&1 >/dev/null)"; code=$?; DURING=""; ROUTED=demo-skill
+  [ "$code" = 0 ] && cmp -s "$SKILL" "$T/original" && [ ! -e "$T/cfg/skills/new-demo" ] && ok "the skill survives the loss of the whole holding folder (${name:-same name})" \
+    || { bad "the skill was lost with the holding folder ($code): $out"; mkdir -p "$T/cfg/skills/demo-skill"; cp "$T/original" "$SKILL"; rm -rf "$T/cfg/skills/new-demo"; }; rm -rf "$T"/cfg/.trigger-eval-*
+done
+cat > "$T/late.py" <<'P'
+import os, shutil, signal, sys
+sys.path.insert(0, sys.argv.pop(1)); sys.dont_write_bytecode = True
+import trigger_eval as t
+real = shutil.rmtree
+def rmtree(folder, **options):
+    if "/.trigger-eval-" in str(folder) and signal.getsignal(signal.SIGTERM) != signal.SIG_IGN:
+        for root, _, files in os.walk(folder):
+            for name in files:
+                os.remove(os.path.join(root, name))
+                os.kill(os.getpid(), signal.SIGTERM)
+    return real(folder, **options)
+t.shutil.rmtree = rmtree
+t.main()
+P
+out="$(env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED=demo-skill python3 "$T/late.py" "$HERE" \
+  --skill demo-skill --eval-set "$T/set.json" --runs 1 --description LATE 2>&1 >/dev/null)"; code=$?
+[ "$code" = 143 ] && [ -z "$out" ] && cmp -s "$SKILL" "$T/original" && ok "a signal during the last delete reports no edit" || bad "a half-deleted copy was called an edit ($code): $out"; rm -rf "$T"/cfg/.trigger-eval-*
 DURING='cp -R .trigger-eval-*/original skills/demo-skill'; ROUTED=new-demo; out="$(ev --as-name new-demo 2>&1 >/dev/null)"; code=$?; DURING=""; ROUTED=demo-skill
 [ "$code" = 0 ] && cmp -s "$SKILL" "$T/original" && [ -d "$(ls -d "$T"/cfg/.trigger-eval-*)/stray" ] && [ ! -e "$T/cfg/skills/new-demo" ] \
   && ok "neither does the same skill put back there" || bad "a copy at the old name blocked the restore ($code): $out"; rm -rf "$T"/cfg/.trigger-eval-*

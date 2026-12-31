@@ -552,6 +552,7 @@ def main():
         """Undo the swap. False when the installed skill had not been moved yet."""
         if not swapping or os.path.lexists(hold / "candidate") and not os.path.lexists(original):
             return False
+        hold.mkdir(exist_ok=True)  # something may have removed it, with the original in it
         if staged != live and os.path.lexists(live) and (os.path.lexists(original) or not same()):
             os.rename(live, hold / "stray")  # something made a new folder at the old name
         if os.path.lexists(original):
