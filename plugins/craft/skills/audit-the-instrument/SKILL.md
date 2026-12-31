@@ -1,143 +1,134 @@
 ---
 name: audit-the-instrument
-description: This skill should be used when a diagnostic has already RUN and returned a verdict about to be believed or acted on — an empty query, a grep with no matches, a listing missing the target, a clean pass, a watcher reporting success, a guard aborting midway, a count that moved between two readings. Audits the instrument before its verdict: did the harness run at all, did the query parse the way it reads, was the population the intended one, did it run at a moment and checkout where the target could exist, and can the result discriminate a real absence from a broken probe — then reports what was measured and which checks never ran. Triggers: "the query came back empty", "grep found nothing", "it says it passed", "the check is green but", "audit this diagnostic", "is that a real negative", "did that check actually run", "the number went up after the fix", "which checkout did that run against". Distinct from `prove-the-test-can-fail` (breaks a subject to prove a never-failed gate goes red), `verify-the-change-is-in-effect` (an ACCEPTED change, nothing measured), `diagnose-denial` (a real refusal) and `scrutinize` (reads an artifact, executes none). NOT for debugging a system already known broken, NOT for a check not yet run (`design-the-probe-before-you-run-it`), and NOT for a clean Terraform plan disagreeing with live (`settle-what-governs-an-attribute`).
-version: 1.9.0
-summary: Audit a diagnostic that already returned a verdict — did the harness run, did the input parse, what population did it cover, when and against which tree did it run, can the result discriminate — before that verdict is acted on.
+description: This skill should be used when a check has already RUN and its answer is about to be believed or acted on — an empty query, a grep with no matches, a list missing the target, a clean pass, a watcher reporting success, a guard that aborted midway, or a count that moved between two readings. Audits the check before its answer: did it run at all, was the query read as intended, did it cover the right population, could the target exist at that time and in that checkout, and would a broken check have looked the same — then reports what was measured and what was not. Triggers: "the query came back empty", "grep found nothing", "it says it passed", "the check is green but", "audit this diagnostic", "is that a real negative", "did that check actually run", "the number went up after the fix", "which checkout did that run against". Distinct from `prove-the-test-can-fail` (breaks a subject to see a gate go red), `verify-the-change-is-in-effect` (an ACCEPTED change, nothing measured yet), `diagnose-denial` (a real refusal), and `scrutinize` (reads an artifact, runs nothing). NOT for debugging a system known to be broken, NOT for a check not yet run (`design-the-probe-before-you-run-it`), and NOT for a clean Terraform plan that disagrees with live (`settle-what-governs-an-attribute`).
+version: 2.0.0
+summary: Audit a check that already gave an answer — did it run, was the input read as intended, what population, time, and checkout did it cover, and could it tell a real result from a broken one — before anyone acts on it.
 ---
 
-# audit-the-instrument — a verdict is a claim about the instrument first
+# Audit the check before believing its answer
 
-A broken probe returns the *shape* of a valid result — an empty list, a clean pass, a named verdict — indistinguishable from the real answer. Audit the instrument **before** the verdict is repeated downstream as settled ground truth. Incidents behind each rule: `references/incidents.md`.
+A broken check returns the same shape as a working one: an empty list, a clean pass, a named verdict. Find out which it was before the answer is repeated as fact. `references/incidents.md` tells the story behind each rule; read a section when its rule seems not to apply.
 
-## Run this when
+Do this whenever the answer decides something, and above all when it is:
 
-- The verdict is **load-bearing** — it decides whether to act, file, or close.
-- The result is a **negative** or a **green** — nothing found, zero rows, all clear. Negatives license creating, removing and concluding; greens end the investigation; neither invites a second look.
-- A **guard aborted** a multi-step script, so the verdict has already changed the machine.
-- Something **wrote the state around the same time** the probe read it (§4), or the instrument was **written minutes ago** (§10).
-- A **number moved** between two readings and the delta is about to be spent as a result (§6).
+- **negative or green.** "Nothing found" licenses creating, deleting, and concluding, and a pass ends the investigation. Neither invites a second look.
+- **from a guard that aborted a script.** The machine has already been changed (section 8).
+- **about state something else was writing** at about the same time (section 4).
+- **a number that moved** and is about to be reported as a result (section 6).
+- **from a check written minutes ago** (section 10).
 
-## 1. Did the harness run at all?
+## 1. Did it run at all?
 
-- **Confirm the tools the harness depends on exist.** Identical exit codes at identical durations across different tests describe the harness, not the system (six tests `exit=137` at ~20 s: `timeout` was absent).
-- **A step that never ran reports nothing, exactly like a step that passed.** Require evidence of execution — output, an artifact, a counter.
-- **Running a command by hand does not verify the wiring around it.** Test the *hook*, not the script: a hand-fired script exits 0 while the real hook dies at the host's default timeout.
-- **Check which identity and parameters actually ran** — the run's, not the job's defaults.
+- **Confirm its tools exist.** The same exit code after the same time across different tests describes the harness and not the system. Six tests once ended with exit 137 at 20 seconds because `timeout` was not installed.
+- **Look for proof of execution:** output, an artifact, a counter. A step that never ran is as silent as one that passed.
+- **Test the wiring, not only the script.** A script run by hand can exit 0 while the real hook dies at the host's timeout.
+- **Check which identity and parameters the run used,** not the job's defaults.
 
-## 2. Did the input parse the way it reads?
+## 2. Was the input read as intended?
 
-The most common failure: a pattern or query that cannot match what it appears to match, failing into something syntactically valid and semantically empty.
+This is the most common failure. The pattern is valid but cannot match what it appears to match.
 
-| The input | Reported | Actually |
+| Input | Reported | What happened |
 |---|---|---|
-| `aws --query "Topics[?contains(TopicArn,\`x\`)]"` | `[]`, exit 0 | backticks delimit a *JSON* literal, so a bare word inside them is invalid — malformed queries return empty, never an error |
-| `ps aux \| grep "[j]enkins.war"` | no match → "the service is gone" | the file is `jenkins-2.568.1.war`; `.` matches one character, so the pattern needs `jenkins` + any + `war` |
-| `sed -n 's/.*sec = \([0-9]*\).*/\1/p'` | `361877` | the leading `.*` is greedy, so it matched the *last* `sec = ` in `{ sec = …, usec = 361877 }` — that is `usec` |
-| a grep against one line of a multi-line group record | "the group is empty" | direct members and nested groups are separate lines; a pattern tuned to one misses the other |
-| `--terms "a b c d e"` where the flag is comma-separated | `FRESH — no prior work matched` | the phrase collapsed into one term and matched nothing; an open ticket existed in the active sprint |
-| `set --` on a string that did not split | every path blocked | the port scanner was fed empty arguments, including for a path just used successfully |
+| JMESPath `Topics[?TopicArn==x]` | `[]`, exit 0 | unquoted `x` is a field name, so it compared with null; write `'x'` |
+| JMESPath `topics[]` on a `Topics` key | `null`, exit 0 | keys are case-sensitive, and a wrong one is not an error |
+| `grep "[j]enkins.war"` | no match, "the service is gone" | the file was `jenkins-2.568.1.war`, and `.` matches one character |
+| `sed 's/.*sec = \([0-9]*\).*/\1/'` | `361877` | the greedy `.*` ran to the last `sec = `, which was `usec` |
+| a grep for one line of a group record | "the group is empty" | direct and nested members are on separate lines |
+| `--terms "a b c"` on a comma-separated flag | `FRESH — no prior work matched` | it became one term; an open ticket existed |
+| `set --` on a string that did not split | every path blocked | the port scan received empty arguments |
 
-- **Echo what was actually parsed, and sanity-check the pattern against a case known to match.** Structured arguments inside a string are a silent failure surface — comma lists, JMESPath, JQL, globs, regexes, label selectors.
-- **A greedy `.*` before a repeated key matches the last occurrence.** Anchor with `^`, or split on delimiters (`awk -F'[=,]'`).
-- **Prefer the tool's own resolver over a grep of its config.** `ssh -G` and `ssh -v` resolve hashed, bracketed and negated forms a literal grep misses.
-- **A named verdict is more dangerous than emptiness.** `[]` invites "did I ask that right?"; `FRESH (content layer only)` looks like a judgement.
+- **Print what was parsed, and try the pattern on a case known to match.** Comma lists, JMESPath, JQL, globs, regular expressions, and label selectors all fail silently.
+- **Anchor a pattern or split on delimiters** when a key repeats, as in `awk -F'[=,]'`.
+- **Use the tool's own resolver instead of a grep of its config.** `ssh -G` and `ssh -v` handle hashed, bracketed, and negated entries.
+- **Doubt a named verdict most.** `[]` makes people ask whether the query was right. `FRESH` sounds like a judgement.
 
 ## 3. What population did it cover?
 
-A correct query over the wrong set is *identical* to a passing check. State the intended population, then check the query covered it.
+A correct query over the wrong set looks like a passing check. State the intended population, then confirm the query covered it.
 
-- **Which refs?** `origin/main` in every consumer is not the population at risk when an open pull request still carries the old constraint.
-- **Which copy?** Working copies behind origin describe a state that no longer exists.
-- **How many members were actually exercised?** A denominator is part of the answer: "0 of 13" and "0 of 5 that ran" are different findings.
-- **A long listing that does not contain the target may be the wrong index.** Prefer the call that answers the question — a principal's *own* memberships — over enumerating everything.
-- **Population traps live in the API too**: a metric published under two dimensions queried on one returns `0 datapoints`; a datapoint cap empties a too-small period.
+- **Refs:** `origin/main` everywhere misses the open pull request that still carries the old value.
+- **Copies:** a checkout behind origin describes a state that is gone.
+- **Denominator:** "0 of 13" and "0 of the 5 that ran" are different findings. Always give it.
+- **Index:** a long list without the target may be the wrong list. Ask the direct question, such as a principal's own memberships.
+- **API traps:** a metric published under two dimensions returns `0 datapoints` when queried on one, and a datapoint cap can empty a period that is too small.
 
 ## 4. When did it run, and against which tree?
 
-A population has a **moment** and a **location** as well as a membership; both fail as a clean pass.
+**Time**
+- **Ask what writes the state, and whether the check ran after it.** Among ordered hooks or drop-in files, name order may be the only thing deciding this, so a rename can bring the fault back.
+- **Date the answer.** Run a cheap check again before acting on an old one.
+- **Do not just repeat the check.** A check that ran too early is blind each time, and the second pass looks like confirmation. Move it after the writer, or timestamp both.
 
-**Timing.** Ask what *writes* the state, and whether the probe ran before or after it. Among ordered hooks or drop-ins only glob order declares the producer/consumer edge; a check that runs before the sync it depends on is not broken, only **early**, with a history of working that says nothing about the case it cannot see.
+**Tree**
+- **Name the path or ref that was read, next to the answer.**
+- **Ask whether the target could exist there.** An untracked file never appears in a worktree, and a branch cut from a stale ref hides existing work. `git check-ignore`, or the store's equivalent, separates "not present" from "cannot be present". Only the first is a finding.
 
-- **A verdict is a photograph read as a live feed.** Date it; re-run the cheap check before acting on an old one.
-- **When order is the mechanism, the filename prefix that forces the probe last is load-bearing**; a rename re-opens the bug silently.
-- **Reproduce the timing, not the check.** Re-running a blind probe reproduces its blindness, and the second pass reads as confirmation. Put the probe after the writer, or stamp both.
+## 5. Could it tell the difference?
 
-**Tree.** A checkout is a population. A deliberately untracked file cannot exist in a worktree, so a probe there reported a structural absence as an empty buffer for nine consecutive releases; a branch cut from a stale ref answers a search for existing work with the same silence.
+Use two controls. A **positive control** is a case known to be true, which must be found. A **negative control** is an input that cannot exist, which must give a different answer. The second is usually skipped: a `404` for "not licensed" means nothing if an invented name also returns `404`.
 
-- **Name the tree the probe read, next to the answer** — the path or ref, not just the result.
-- **Ask whether the target could exist there at all.** `git check-ignore`, or the store's equivalent, separates *not present* from *cannot be present*; only the first is a finding.
+- **Suspect a negative that is also the default** for malformed, unknown, or unauthorized input: `404`, `[]`, `null`, `0`.
+- **A working fallback makes a pass meaningless.** Record which path each attempt took.
+- **A fixture you wrote holds your assumption, not the producer's contract.** Ask what could be true of the other system so that this passes and production fails.
+- **If the check cannot answer the question, write that down** as the result.
 
-## 5. Can the result discriminate?
+## 6. Did the number really move?
 
-Two controls, not one. **A positive control** proves the instrument can fire — run it against a case known to be true. **A negative control** proves the negative carries information — send an input that cannot exist, and require a different answer.
+Four things can change between two readings, and only the real system is a result.
 
-The second is the one usually skipped: `404` for "not licensed" and `404` for an invented ability name carries no information either way.
+- **There was less to count.** A scan counts what is present, never what is missing. An image with 195 findings instead of 5,499 was the worse one, because it had lost packages it needed. Compare the inventories first.
+- **The measure changed.** Before changing what a metric counts, record the old value and its population in the pull request. Record a zero as well.
+- **The population changed.** A count belongs to one tree at one moment. Run the check on the other branch and cite the run, or mark the number as inferred and say what would settle it.
+- **The collector never ran again.** Patch scans, compliance summaries, and inventories return the last stored value, however old. Select the timestamp with the number (`CaptureTime`, `LastExecutionDate`, `StateUpdatedTimestamp`). If it predates the event, the number is a baseline and not a result. Trigger a fresh collection where one exists.
 
-- **Suspect any probe whose negative is also the system's default** for malformed, unknown, or unauthorised input — `404`, `[]`, `null`, `0`.
-- **A working fallback makes a passing probe meaningless.** Passes over two disagreeing resolvers measure the *union*; instrument which path each attempt took.
-- **A fixture you authored encodes your assumption, not the producer's contract.** Ask: *what would have to be true about the other system for this to pass while production fails?*
-- **When a probe turns out degenerate, record that it cannot answer the question.**
+An index built from other data can lag it. Confirm on the source, and read the index again later.
 
-## 6. Two readings of one number
+## 7. Is it a false green?
 
-A delta is not a result. When a count moves between two readings, four things can have changed, and only one of them is the system.
+A false green can turn the truth around, not only delay it. A watcher once reported a reboot on its first poll, and six passes, against a host still shutting down.
 
-- **The subject shrank.** A scanner counts what is present and vulnerable; it never counts what is absent and needed. A rebuilt image scanning 195 findings against 5499 was the *worse* image — missing `build-essential`, `libssl-dev` and chromium's runtime libraries, whose vulnerabilities went missing along with them. Read a finding-count improvement against a **package-count change**, and diff the inventories before trusting the scan.
-- **The measure widened or narrowed.** A change to what a metric *counts* moves the number toward "worse" and no dashboard can tell that from real decay. Record the old value **with its population** before the change exists, and put it in the pull request rather than a terminal. A zero is worth recording twice — the clearest possible control, and the loudest false alarm once the measure widens. Narrowing is the same trap run backwards: things look fixed.
-- **The population differs.** A finding count is a property of one tree at one moment, so carrying it to a sibling branch is the wrong-population error wearing a number. Run the check against *that* branch and cite the run id, or write the number as inferred and say what would settle it.
-- **The collector never re-ran.** Anything reporting *stored* state — a patch scan, a compliance summary, an inventory, a last-run status — hands back whatever was last written, and the call succeeds identically whether that was five minutes or five days ago. **Select the timestamp into the same projection as the number** (`OperationEndTime`, `CaptureTime`, `LastExecutionDate`, `StateUpdatedTimestamp`) so a stale reading cannot be quoted without its date. If the collector has not run since the event, the number is a pre-event control, not a result.
+- **Does it measure the property, or something one step short?** Comparing a snapshot with its source says nothing about the backup's destination.
+- **Can it fail twice?** If entering the bad state makes the check pass, it warns once and never again.
+- **Did the event happen?** A changed value is not enough. Require the expected intermediate state, then two reads that agree.
+- **Read the body of the report.** It may contradict its own headline.
 
-A derived index can also simply lag its source: a maintenance-window target resolved **empty on 20 consecutive polls over ten minutes** while the tag and the registration both read correct, then resolved unchanged at about thirty. Read the immediate, authoritative surfaces to confirm the wiring and re-read the derived one later, rather than concluding from it.
+## 8. Did a guard stop a script by mistake?
 
-Where an on-demand re-collection exists, triggering it is the fix, not waiting.
+A wrong check in the middle of a script turns a misreading into a half-made change.
 
-## 7. A green is the dangerous direction
+- **Inspect the machine before running the script again.** The message describes the check, not what was already done, and a single-use credential may be spent.
+- **Make a wait loop wait, with a limit.** Something inside must block, such as `sleep 1`. State the limit in time and print it: `waited 30s for <path>`.
+- **Do not read `$?` after a pipeline** unless the last command is the one that matters. `cmd | grep -v noise; echo $?` reports grep's status. Capture it directly, or set `pipefail`.
+- **Have the guard print the state it saw,** not only its verdict.
 
-A green ends the investigation, so the inverted failure is worse. The reboot watcher fed by the greedy `sed` from §2 declared the reboot on its **first poll** and printed six greens against a host still shutting down. **A false green does not merely delay the truth; it can invert it** — that run would have made a load-bearing restart setting look removable.
-
-- **Does the check measure the property, or a proxy one step short of it?** Snapshot files compared against the source say nothing about the destination.
-- **Can the check fail twice?** If entering the bad state also makes the check pass, it fires once, then never.
-- **Require evidence the event happened, not merely that a value changed** — the expected intermediate state, then two consecutive agreeing reads.
-- **A report can carry the evidence against its own headline.** Read the body.
-
-## 8. A false failure inside a guard leaves the change half-applied
-
-A broken check inside a multi-step script aborts the remaining steps, so the misreading becomes a real change — a socket wait loop with no `sleep` "timed out" in under a millisecond and left two hosts between the package swap and the join step.
-
-- **A wait loop must wait *and* have a ceiling.** If a timeout is an iteration count, something inside the loop has to block — `sleep 1`, a blocking read, `nc -w`.
-- **State the bound in time and print it on failure** — `waited 30s for <path>`. `socket never appeared` reads identically whether the wait was 30 seconds or 30 microseconds.
-- **Never read `$?` after a pipeline** unless the last command's status is what is meant — `cmd | grep -v noise; echo rc=$?` reports grep's exit 1 on a clean run. Capture it directly or set `pipefail`.
-- **Make guards report the state they observed**, not just their verdict — a process listing beside "never appeared" would have ended it.
-- **When a guard fires mid-script, inspect the machine before re-running.** The message describes the check, not what the script already did, and a consumable credential the aborted step would have used may no longer be valid.
-
-## 9. Report what was measured, not just the verdict
+## 9. Report what was measured
 
 ```
-verdict     <what the diagnostic claimed>
-harness     <ran / partially ran / could not run — evidence>
-input       <the pattern or query as parsed, echoed>
-population  <what was covered, with a denominator: 5 of 13 workspaces had run>
-when/where  <when it ran relative to what writes the state · which tree or ref it read>
-controls    positive: <known-true case> — negative: <impossible case, different answer>
-not checked <the gates and cases this could not reach>
-finding     <confirmed | refuted | the probe cannot answer this question>
+verdict     <what the check claimed>
+harness     <ran / partly ran / could not run — evidence>
+input       <the pattern or query as parsed>
+population  <what was covered, with a denominator>
+when/where  <time relative to what writes the state; tree or ref read>
+controls    positive: <known case> — negative: <impossible case, different answer>
+not checked <what this could not reach>
+finding     <confirmed | refuted | this check cannot answer the question>
 ```
 
-**Name the check that did not run.** Give partial results their own vocabulary — `FRESH (content layer only)`, `blocked: <command>`, `claimed-but-unverified` — never a full check's label. "Presumably" marks a hypothesis, not a finding. A closure is the highest-risk place to drop a caveat: would a reader of only the closed artifact know what was not checked?
+**Name every check that did not run,** and never give a partial result a full check's label. Write `FRESH (content layer only)`, `blocked: <command>`, or `claimed, not verified`. "Presumably" marks a guess. Take most care when closing something: a reader of the closed record alone must learn what was not checked.
 
-## 10. When the instrument is one you wrote
+## 10. When you wrote the check
 
-- **Echo the parsed input** every run, and **print a count or size alongside the answer** — `live set entries: 268`; a blank count is what exposed an empty file reporting four values `ABSENT`.
-- **Self-test the parser against a known string; abort if it fails.** A wrong number looks like a number.
-- **Print the negative case in words** — *"this is a NEGATIVE result, not a pass"* — a watcher that ends quietly is indistinguishable from one that saw nothing.
-- **Log the value that failed a comparison**, not just that it failed.
-- **Refuse input the tool cannot distinguish from a valid query.** If it cannot tell "no results" from "unparseable input", error, do not answer.
+- **Print the parsed input and a count** beside every answer. A blank count is what exposed an empty file reporting four values as `ABSENT`.
+- **Test the parser on a known string,** and abort if it fails.
+- **State a negative in words:** "this is a NEGATIVE result, not a pass".
+- **Log the value that failed a comparison.**
+- **Raise an error on input it cannot tell from a valid query,** instead of answering.
 
-## Boundary
+## When this is the wrong skill
 
-- **`prove-the-test-can-fail`** breaks a subject to prove a never-red gate can fail — no verdict in hand; this skill starts from one that exists. The two compose.
-- **`scrutinize`** reads an artifact and executes nothing; this skill re-runs, widens, and controls a measurement.
-- **`diagnose-denial`** walks the gates after a **refusal**; the instrument is honest and the model is missing a layer. That one for "denied", this one for "nothing found".
-- **`verify-the-change-is-in-effect`** starts from an **acknowledgment** — `Apply complete`, `Merged`, `Login successful` — where nothing measured anything. It decides what to measure; this one decides whether to believe the measurement. Ask whether a **green** came from a check or an acceptance.
-- **A verdict read out of a record** is deliberately **not** this skill — every question above passes; only its age is the fault. That is an always-on vault rule, not a second job here.
-- **Not a debugging skill.** Once the measurement is trusted and the system is really broken, this skill is finished.
+- **Nothing was measured; something was acknowledged** (`Apply complete`, `Merged`): `verify-the-change-is-in-effect`. Ask whether a green came from a check or from an acceptance.
+- **A gate that has never failed, with no answer in hand:** `prove-the-test-can-fail`.
+- **Access was refused:** `diagnose-denial`. That is for "denied", and this is for "nothing found".
+- **An old answer read from a record:** only its age is in doubt, so measure it again.
+- **The measurement holds and the system is broken:** this skill is finished; debug the system.
