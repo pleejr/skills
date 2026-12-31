@@ -2,8 +2,8 @@
 # test-github-outage-announcer.sh — drive the announcer through an outage with
 # fixture readings in dry-run mode (nothing reaches Slack) and check each post.
 # Usage: test-github-outage-announcer.sh   (exit 0 = all checks passed)
-# No pipefail: grep -q leaves at the first match, and pipefail then reports the command it cut
-# off, so a check could now and then give the wrong answer under load.
+# No pipefail: grep -q leaves at the first match, and if the command before it is still writing,
+# pipefail reports that command as failed. Preventive: not seen with the short output used here.
 set -u
 unset GITHUB_OUTAGE_NOTIFY_CMD SLACK_BOT_TOKEN SLACK_BOT_TOKEN_OP_REF OP_ACCOUNT   # never reach a real notifier or account
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
