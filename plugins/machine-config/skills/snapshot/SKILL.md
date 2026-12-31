@@ -21,12 +21,13 @@ S="${CLAUDE_SKILL_DIR}/scripts"
 
 ```bash
 "$S/backup.sh" --check     # 0 current · 1 the snapshot is stale · 2 refused, or no config repo
-git -C <config repo> status --short -- machines/    # must print nothing
+git -C <config repo> status --short --ignored -- machines/    # must print nothing
 git -C <config repo> log --oneline @{u}..           # must print nothing, without an error
 ```
 
-- **A 0 is not enough.** It compares files on this disk and says nothing about commits. The machine is safe only when all three are clean. An error from the last one means no remote branch, so the only copy is on this machine.
-
+- **A 0 is not enough.** It compares files on this disk and says nothing about commits. The machine is safe only when all three are clean.
+- **An error from the last one leaves the push unproven:** the branch has no upstream, and perhaps no remote. With a remote, run `git -C <config repo> push -u origin HEAD` and check again.
+- **A line that starts with `!!`** is a file that `.gitignore` keeps out, such as `*.local` or `*.bak`. It is not saved.
 - **No config repo:** say plainly that nothing is saved, and offer section 2.
 - **The session-start note reports drift:** check again before acting on it. It is written once at the start, and another session may have saved since.
 
@@ -40,7 +41,7 @@ claude plugin install machine-config@pleejr      # brings the hooks
 "$S/backup.sh"                                   # the first snapshot; then commit it
 ```
 
-Then give the repo a **private** remote, or losing the machine loses the snapshot too. From then on it runs by itself:
+Then give the repo a **private** remote and run `git push -u origin HEAD`, or losing the machine loses the snapshot too. From then on it runs by itself:
 
 - **When a session ends,** `autosave.sh` saves, commits, and pushes if something changed. It runs detached, so closing the window does not stop it.
 - **When a session starts,** a hook installs shared output styles, and warns about drift or a refused save. **It says nothing about a commit or push that failed,** which section 1 finds.
@@ -74,16 +75,20 @@ Styles are files, kept in two stores:
 | `<skills repo>/plugins/craft/output-styles/` | every machine that uses the skills repo, in **both** boundaries |
 
 ```bash
-"$S/apply.sh" --promote <name>                       # publish this machine's style
-"$S/apply.sh" --promote <name> --to skills|config    # choose the store
+MC_SKILLS_REPO=<skills clone> "$S/apply.sh" --promote <name>                       # publish this machine's style
+MC_SKILLS_REPO=<skills clone> "$S/apply.sh" --promote <name> --to skills|config    # choose the store
 ```
 
 - **Edit a style, then promote it.** Autosave alone keeps the edit on this machine, and shared updates to that style then stop arriving here.
-- A name that already sits in one store stays there. **Use `--to` only for a new name:** with an old one it puts the name in both stores, and `apply.sh` then refuses it.
-- A new name goes to the **skills** store if the script finds a clone of that repo, else to the config repo, which never crosses the boundary. A plugin install does not find one by itself, so set `MC_SKILLS_REPO=<skills clone>`, and read the `written to` line.
+- **Always name the skills clone, as above.** A plugin install does not find it by itself, and then every style, even one that is already in the skills store, goes to the config repo, which never crosses the boundary. If the `written to` line names the wrong store, stop and undo it before committing.
+- A name that already sits in one store stays there, and a new name goes to the **skills** store. **Use `--to` only for a new name:** with an old one it puts the name in both stores, and `apply.sh` then refuses it.
 - **Read a style before it goes to the skills store.** The guards catch home paths and credentials. They cannot see an employer's name, a ticket key, or a colleague's name.
 - `--promote` does not commit. It prints the commands that do.
-- **A local style that was edited is never overwritten.** It is refused, and there are two ways out: `--promote` publishes the local one, and `--force` takes the shared one after a backup. **Let the user choose,** since the local copy is often the newer work. **`--force` acts on every refused style at once,** and applies the shared settings too. First run `"$S/apply.sh" --check --styles-only` and ask about each style it lists, then promote the ones to keep, and only then run `"$S/apply.sh" --styles-only --force`.
+- **A local style that was edited is never overwritten.** It is refused, and there are three ways on. **Let the user choose for each one,** since the local copy is often the newer work:
+  - keep it private: do nothing
+  - publish it: `--promote <name>`
+  - take the shared copy: `--force`, which keeps a backup
+- **`--force` has no name to act on.** It replaces every style that is refused because its copy here differs, and applies the shared settings too, unless `--styles-only` is given. Run it only when the user gives up all of those. **If one is to stay private, or its promote was refused, do not run it:** copy the shared file over the one style by hand, after a backup.
 
 `references/output-styles.md` covers the other refusals, name conflicts, and what changes when the `craft` plugin is on.
 

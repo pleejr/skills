@@ -29,7 +29,7 @@ S="${CLAUDE_SKILL_DIR}/../snapshot/scripts"
    Without `--from`, it uses this hostname's snapshot, or the only one there is. With several, it refuses and lists them. **Ask which one.**
 3. **Give the user the printed list of manual steps:** the SSH key, `gh auth login`, the `claude` install and `/login`, MCP sign-in, secret files, and submodules. **The restore is not finished until these are done.**
 4. **Clone the listed repositories.** The commands are printed.
-5. **Turn saving on:** `"$S/init.sh" "$MACHINE_CONFIG_REPO"`, with that path written out, since an `export` does not last between calls. Then always run `claude plugin install machine-config@pleejr`. **The restored settings can call the plugin enabled when it is not installed,** and `install.sh` then wires nothing. Only on a machine that will not have the plugin, run `"$S/install.sh"`.
+5. **Turn saving on:** `"$S/init.sh" "$MACHINE_CONFIG_REPO"`, with that path written out, since an `export` does not last between calls. Then always run `claude plugin install machine-config@pleejr`. **The restored settings can call the plugin enabled when it is not installed,** and `install.sh` then wires nothing. On a machine that will not have the plugin, first set `machine-config@pleejr` to `false` under `enabledPlugins`, then run `"$S/install.sh"`, and check that it says `wired`.
 6. **Verify again,** now that the repositories exist. The run inside step 2 came too early to mean much:
 
    ```bash
@@ -39,7 +39,7 @@ S="${CLAUDE_SKILL_DIR}/../snapshot/scripts"
 What the restore does along the way:
 
 - **It keeps a dated backup** of each file it overwrites, and never deletes one it does not know.
-- **It warns about most paths in `settings.json` that name another home directory,** though not in `--dry-run`, and not for a path inside a longer command. The `MISSING` lines of `verify.sh` show the rest. Fix them, or the hooks point at nothing.
+- **It warns about most paths in `settings.json` that name another home directory,** though not in `--dry-run`, and not for a path inside a longer command. `verify.sh` does not find them all either. Look for them yourself, and fix each line that names another home, or the hooks point at nothing: `grep -nE '/(Users|home)/' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"`.
 - **It points local marketplaces at their remotes,** with `autoUpdate` on. To do only that, run `"$S/remote-marketplaces.sh"`, with `--check` or `--dry-run` to look first. A `directory` marketplace runs whatever one checkout happens to hold. To keep one local, set `MC_KEEP_DIRECTORY_MARKETPLACES=1`. For development, use `claude --plugin-dir`.
 
 ## 2. Judge by behaviour, not by files
