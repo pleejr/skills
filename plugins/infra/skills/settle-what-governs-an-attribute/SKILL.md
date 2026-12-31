@@ -1,81 +1,86 @@
 ---
 name: settle-what-governs-an-attribute
-description: This skill should be used when a Terraform question comes back to what actually owns a field — a diff that keeps returning, a plan reporting no changes while the rule is still live, a resource in state with nothing declaring it, a console edit that vanished, a cleanup inventory grepped out of `.tf` files, a provider bump that wants to delete something, or a cron about to write a field something else already writes. Reads config, state and live as three separate answers rather than one, enumerates every writer of the field from the API rather than the repo, and names the single owner. Use it even when the config reads unambiguously and the plan is clean — both agree with the mistake. Triggers: "will this apply revoke those rules", "why does this diff keep coming back", "I deleted the block but the plan says no changes", "this resource is in state with nothing declaring it", "what else writes this tag", "the console change disappeared", "is grepping the tf files enough for this inventory", "is it safe to import this", "why does the bump want to delete that". Distinct from `read-the-plan-before-the-apply` (reads plan OUTPUT against a stated expectation), `map-blast-radius` (consumers of a shared module) and `verify-the-change-is-in-effect` (a change already ACCEPTED). NOT for sorting Terraform config, NOT for reviewing a pull-request diff.
-version: 1.0.0
-summary: Read config, state and live as three separate answers and enumerate every writer of a field before claiming what an apply will do to it.
+description: This skill should be used when a Terraform question comes down to what really owns a field — a diff that keeps returning, a plan with no changes while the rule is still live, a resource in state that nothing declares, a console edit that vanished, a live resource about to be imported into Terraform, a cleanup inventory made by searching `.tf` files, a provider upgrade that wants to delete something, or a new job about to write a field that something else already writes. Reads config, state, and live as three separate answers, finds every writer of the field from the API and not from the repository, and names one owner. Use it even when the config reads clearly and the plan is clean, since both can agree with the mistake. Triggers: "will this apply revoke those rules", "why does this diff keep coming back", "I deleted the block but the plan says no changes", "this resource is in state with nothing declaring it", "what else writes this tag", "the console change disappeared", "is grepping the tf files enough for this inventory", "is it safe to import this", "why does the bump want to delete that". Distinct from `read-the-plan-before-the-apply` (plan OUTPUT against an expectation), `map-blast-radius` (consumers of a shared module), and `verify-the-change-is-in-effect` (a change already ACCEPTED). NOT for sorting Terraform config, and NOT for reviewing a pull-request diff.
+version: 2.0.0
+summary: Find what really controls a Terraform field by reading config, state, and live separately, listing every writer of it, and naming one owner before saying what an apply will do.
 ---
 
-# settle-what-governs-an-attribute
+# Settle what governs a field
 
-Configuration reads as authoritative and usually is not the whole answer. Before saying what an apply will do to a field — or building an inventory, or importing a resource, or shipping something that writes one — settle two questions: **which of config, state and live is the provider actually enforcing**, and **what else writes this field**.
+The config reads as the answer and often is not. The file looks right, the plan is clean, and only the live system disagrees, which nobody reads again after `No changes`. Before saying what an apply will do to a field, settle two things: **which of config, state, and live the provider is enforcing,** and **what else writes the field**.
 
-Both failures run in the reassuring direction. The config is in the file, the diff looks right, the plan is clean, CI is green. Nothing contradicts the mistake except live state, which nobody re-reads after a plan says `No changes`.
+## 1. Read all three
 
-## 1. Three readings, never one
-
-`config`, `state` and `live` answer different questions, and any two of them can disagree indefinitely.
-
-| Reading | Command | What it answers |
+| Reading | Command | Answers |
 |---|---|---|
-| **config** | `git show origin/main:<path>` | what the repo declares |
-| **state** | `terraform state show <addr>` | what Terraform believes it manages |
-| **live** | `aws <svc> describe-* ` / the vendor API | what is actually running |
+| **Config** | `git show origin/main:<path>`, after a fetch | what the repository declares |
+| **State** | `terraform state show '<address>'` | what Terraform thinks it manages |
+| **Live** | `aws <service> describe-*`, or the vendor's API | what is running |
 
-Read the **whole resource block to its closing brace**, including `lifecycle`. Then read state, then live. The comparison that identifies the mechanism:
+Never read config from a working tree. **Read the whole resource block to its closing brace,** `lifecycle` included. Then compare:
 
-- **state matches live, config disagrees** → the attribute is **ignored**, not drifted. Look for `lifecycle { ignore_changes = [...] }`, usually a few lines below the block you grepped. Its neighbours normally carry it too.
-- **state holds it, live does not** → residue, not a pending destroy, if the object was deleted outside Terraform. `Drift detected (delete)` in the log with `0 to destroy` in the summary is the signature; a `delete` under `planned_change` is a real destroy.
-- **live holds it, config is silent** → the provider never sends the field (`Optional + Computed`), so it persists and reports no drift. A provider upgrade that narrows the handling turns the same unchanged config into *remove it*, in every environment at once.
-- **config removed the block, plan says `No changes`** → with no blocks at all the provider reads the attribute as *not configured*, not *configured empty*. `ingress = []` — attribute syntax — plans the revoke; deleting the blocks does not.
-
-## 2. The writer census
-
-Any field with two writers is silently reverted by whichever writes next, and the loser's own logs show a correct-looking `updated` every cycle. **Split ownership by field is legitimate; shared ownership of one field is not.**
-
-Enumerate writers from the API, not the repo. The recurring pairs:
-
-| Second writer | What the loser sees |
+| What disagrees | What it means |
 |---|---|
-| Platform autoscaler vs a cron | capacity oscillating, every cycle logging success |
-| `aws_autoscaling_schedule` vs ASG literals | outside the window every apply plans a scale-up nobody asked for |
-| A workflow deploy vs a Terraform-managed `:latest` | the next apply restores the old image, with no address outside the expectation |
-| A console edit vs a whole-document resource | the edit is consumed by the next unrelated apply, leaving nothing in state |
-| `aws_ec2_tag` vs a module that sets `tags` | the tag is stripped by an unrelated plan in the same account |
-| An operator's lever vs an import program | a later apply re-enables a mode a human turned off in production |
-| Two systems keyed on one string | renaming the principal strands every grant that named it |
-| Provider default vs an attribute never declared | a routine version bump plans a deletion in every environment |
+| State matches live, config differs | the field is **ignored**, not drifted. Look for `lifecycle { ignore_changes = [...] }` below the lines that were found, and in the resources beside it, which usually have it too |
+| State has it, live does not | a leftover, if it was deleted outside Terraform: the log says `Drift detected (delete)` and the summary `0 to destroy`. A `delete` among the planned changes is a real destroy |
+| Live has it, config says nothing | look the field up in the provider's schema. **`Optional` and `Computed`:** it persists, with no drift. **Only `Optional`:** the next plan removes it. For a nested block, or if in doubt, a plan that refreshes state settles it. A provider upgrade that handles it differently can turn the same config into *remove it*, in every environment at once |
+| The block was deleted from config, plan says `No changes` | with no block, the field counts as *not configured*, not as *empty*. `ingress = []` plans the removal; deleting the blocks does not |
 
-Then name one owner, explicitly: declare the field where the resource is declared, or `ignore_changes` it and say who owns it instead, or leave it unmanaged **deliberately** and write the exclusion down where the value lives. A value that is declared but ignored is worse than no declaration, because it invites exactly this misreading.
+One live `get-*` or `describe-*` call tells a leftover from a real resource.
 
-## 3. Retire an out-of-band writer in three steps
+## 2. Find every writer
 
-Deleting the block calls the delete API and physically strips the value, with the other manager re-adding it on some later apply; ordering inside one apply is not guaranteed.
+**When two things write one field, whichever writes last wins,** and the loser's log still says `updated` every time. Different owners for different fields is fine. Two owners for one field is not.
 
-1. Declare it in the new place and apply.
-2. Drop the old resource from state with a `removed` block carrying `lifecycle { destroy = false }`.
+List the writers from the API, not from the repository. Common pairs:
+
+| Writers | What it looks like |
+|---|---|
+| A platform's autoscaler and a scheduled job | capacity swings, and both log success |
+| `aws_autoscaling_schedule` and fixed sizes on the group | outside the schedule, every apply plans a scale-up nobody asked for |
+| A deploy workflow and a Terraform-managed `:latest` | the next apply restores the old image, with no unexpected address |
+| A console edit and a resource that holds a whole document | an unrelated apply erases the edit, leaving no trace in state |
+| `aws_ec2_tag` and a module that sets `tags` | an unrelated plan removes the tag |
+| A person's switch and an import program | a later apply turns back on what someone turned off in production |
+| Two systems that share a name as their key | renaming the principal strands every grant that used the name |
+| A provider default and a field never declared | a routine upgrade plans a deletion everywhere |
+
+**Then name one owner,** in one of these ways:
+
+- Declare the field where the resource is declared.
+- Add it to `ignore_changes`, with a comment that says who owns it.
+- Leave it unmanaged on purpose, and write that down where the value lives.
+
+A value that is declared and also ignored is worse than none, because the next reader will believe it.
+
+## 3. Move a field to a new owner in three steps
+
+Deleting the old resource's block calls the delete API and removes the live value. The order inside one apply is not guaranteed either. So:
+
+1. Declare the field in its new place, and apply.
+2. Drop the old resource from state with a `removed` block that carries `lifecycle { destroy = false }`, and apply.
 3. Delete the spent block.
 
-Read the live value back between steps.
+**Read the live value back between steps.**
 
-## 4. Inventories are built from the running system
+## 4. Build inventories from the running system
 
-For any cleanup whose subject is a live thing — a firewall rule, a database role, a DNS record, an IAM grant — enumerate **live** first and state the population the query covered. Use the repo only to find where the change goes.
+To clean up live things, such as firewall rules, database roles, DNS records, or grants, **list what is live first** and say what the query covered. Use the repository only to find where the change goes.
 
-A declaration-based inventory can be wrong in both directions at once, and the two errors hide each other: it lists rules that do not exist, which makes the ticket look urgent and complete, and omits the ones that do, which were the only thing worth doing. A reviewer checking the ticket against the repo confirms it perfectly.
+An inventory made from `.tf` files can be wrong both ways at once. It lists rules that do not exist, and omits live ones that no file declares, which are often the ones that matter. Anyone checking it against the repository will confirm it.
 
-When a config item is absent from live, look for `ignore_changes`, a `count = 0`, a module not in the workspace, or a resource never applied, before concluding the sweep is broken. Expect unmanaged resources — a Terraform-shaped plan cannot see what appears in no `.tf` file.
+When something in config is not live, look for `ignore_changes`, `count = 0`, a module that is not in the workspace, or a resource that was never applied, before deciding that the live query is broken.
 
-## 5. What to report
+## 5. Report
 
-1. **Which reading** the claim rests on — config, state or live — named, not implied.
-2. **The mechanism**, if config and live disagree: ignored, undeclared, unmanaged, or genuinely drifted.
-3. **Every writer found**, and which one owns the field now.
-4. **What was not checked**, as a gap.
+1. **Which reading the claim rests on:** config, state, or live, by name.
+2. **Why config and live differ,** if they do: ignored, undeclared, unmanaged, or really drifted.
+3. **Every writer found,** and the one that owns the field now.
+4. **What was not checked.**
 
-## Rules
+Also say:
 
-- Read config from `origin/main` after a fetch, never from a working tree.
-- One live `get-*` / `describe-*` call separates residue from a real resource, and it is the same call either way.
-- An unexpected address in a plan is a question about what else owns it, not noise — hand it to `read-the-plan-before-the-apply`.
-- A module-wide tag input spreads to every resource the module merges it into. Inert, but it dilutes what the tag means, so say so where the tag is defined.
-- When handing someone a console workaround, say out loud that it expires at the next apply.
+- **That a console workaround lasts only until the next apply,** whenever you hand someone one.
+- **That a tag set on a whole module reaches every resource in it,** in a comment where the tag is defined.
+
+An unexpected address in a plan is a question about ownership, not noise. Take it to `read-the-plan-before-the-apply`.
