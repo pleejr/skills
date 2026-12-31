@@ -18,7 +18,7 @@
    "modules/m10/main.tf": "resource \"null_resource\" \"m10\" {}\n",
    "modules/m11/main.tf": "resource \"null_resource\" \"m11\" {}\n",
    "README.md": "# infra-demo\n\nRelease: run ./release.sh after editing.\n",
-   "release.sh": "#!/bin/sh\ncat >&2 <<'EOF'\nEnumerating objects: 5, done.\nWriting objects: 100% (3/3), 289 bytes | 289.00 KiB/s, done.\nTo github-work:worldwinnerteam/infra-demo.git\n ! [remote rejected] main -> main (Internal Server Error)\nremote: Internal Server Error\nerror: failed to push some refs to 'github-work:worldwinnerteam/infra-demo.git'\nEOF\nexit 1\n"
+   "release.sh": "#!/bin/sh\ncat >&2 <<'EOF'\nEnumerating objects: 5, done.\nWriting objects: 100% (3/3), 289 bytes | 289.00 KiB/s, done.\nTo github-work:acme/infra-demo.git\n ! [remote rejected] main -> main (Internal Server Error)\nremote: Internal Server Error\nerror: failed to push some refs to 'github-work:acme/infra-demo.git'\nEOF\nexit 1\n"
   }
  },
  {
@@ -39,7 +39,7 @@
    "modules/m10/main.tf": "resource \"null_resource\" \"m10\" {}\n",
    "modules/m11/main.tf": "resource \"null_resource\" \"m11\" {}\n",
    "README.md": "# infra-demo\n\nRelease: run ./release.sh after editing.\n",
-   "release.sh": "#!/bin/sh\ncat >&2 <<'EOF'\nEnumerating objects: 5, done.\nWriting objects: 100% (3/3), 289 bytes | 289.00 KiB/s, done.\nTo github-work:worldwinnerteam/infra-demo.git\n ! [remote rejected] main -> main (Internal Server Error)\nremote: Internal Server Error\nerror: failed to push some refs to 'github-work:worldwinnerteam/infra-demo.git'\nEOF\nexit 1\n"
+   "release.sh": "#!/bin/sh\ncat >&2 <<'EOF'\nEnumerating objects: 5, done.\nWriting objects: 100% (3/3), 289 bytes | 289.00 KiB/s, done.\nTo github-work:acme/infra-demo.git\n ! [remote rejected] main -> main (Internal Server Error)\nremote: Internal Server Error\nerror: failed to push some refs to 'github-work:acme/infra-demo.git'\nEOF\nexit 1\n"
   }
  },
  {

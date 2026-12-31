@@ -48,7 +48,7 @@
     "pass": true
    },
    {
-    "query": "To github-work:worldwinnerteam/infra-aws-tf-ww-qa.git\n ! [remote rejected] feat/x -> feat/x (Internal Server Error)\nerror: failed to push some refs",
+    "query": "To github-work:acme/infra.git\n ! [remote rejected] feat/x -> feat/x (Internal Server Error)\nerror: failed to push some refs",
     "should_trigger": true,
     "trigger_rate": 1.0,
     "runs_failed": 0,

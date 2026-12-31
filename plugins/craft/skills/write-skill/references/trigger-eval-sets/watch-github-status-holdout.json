@@ -4,5 +4,5 @@
  {"query": "gh pr create keeps returning HTTP 502: Bad Gateway, what's going on?", "should_trigger": true},
  {"query": "Pushing to our self-hosted Gitea at git.internal returns 502 Bad Gateway.", "should_trigger": false},
  {"query": "! [remote rejected] main -> main (Internal Server Error) — that's the third time on this push.", "should_trigger": true},
- {"query": "To github-work:worldwinnerteam/infra-aws-tf-ww-qa.git\n ! [remote rejected] feat/x -> feat/x (Internal Server Error)\nerror: failed to push some refs", "should_trigger": true}
+ {"query": "To github-work:acme/infra.git\n ! [remote rejected] feat/x -> feat/x (Internal Server Error)\nerror: failed to push some refs", "should_trigger": true}
 ]
