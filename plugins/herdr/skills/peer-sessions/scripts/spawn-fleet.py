@@ -24,6 +24,7 @@ Derived from ray-amjad/peer-sessions (MIT). See ../LICENSE.
 import argparse
 import json
 import os
+import pathlib
 import re
 import shutil
 import subprocess
@@ -213,9 +214,9 @@ def pane_pid(pane_id, name):
 def trusted_directories():
     """Directories claude already trusts, from its own config.
 
-    Trust is per exact path and is not inherited by a subdirectory, so a peer
-    started anywhere else stops on the folder-trust prompt before it registers a
-    messaging socket. Read the list rather than find out one stalled pane later.
+    A peer started anywhere else stops on the folder-trust prompt before it
+    registers a messaging socket. Read the list rather than find out one stalled
+    pane later.
     """
     try:
         with open(CLAUDE_CONFIG) as handle:
@@ -232,17 +233,43 @@ def trusted_directories():
     }
 
 
+def is_trusted(directory, trusted):
+    """Whether claude starts in directory without the folder-trust prompt.
+
+    In a repository, trust is kept for the root of the main checkout, and covers
+    its subdirectories and worktrees. Elsewhere it covers the subdirectories. A
+    repository nested in a trusted folder needs its own answer.
+    """
+    trusted = {os.path.realpath(path) for path in trusted}
+    directory = os.path.realpath(directory)
+    if directory in trusted:
+        return True
+    try:
+        answer = subprocess.run(
+            ["git", "-C", directory, "rev-parse", "--path-format=absolute",
+             "--show-toplevel", "--git-common-dir"],
+            capture_output=True, text=True,
+        )
+    except OSError:
+        return False
+    if answer.returncode == 0:
+        top, common = answer.stdout.splitlines()
+        # A submodule keeps its git directory inside its parent's, so use its own root.
+        root = os.path.dirname(common) if os.path.basename(common) == ".git" else top
+        return os.path.realpath(root) in trusted
+    return any(str(parent) in trusted for parent in pathlib.Path(directory).parents)
+
+
 def warn_untrusted(specs):
     trusted = trusted_directories()
     if trusted is None:
         return
-    untrusted = sorted({directory for _, directory in specs if directory not in trusted})
+    untrusted = sorted({directory for _, directory in specs if not is_trusted(directory, trusted)})
     if not untrusted:
         return
     print(
         "note: claude does not yet trust "
-        f"{len(untrusted)} of these directories, and trust is per exact path, "
-        "never inherited from a parent. Each peer there stops on the "
+        f"{len(untrusted)} of these directories. Each peer there stops on the "
         "folder-trust prompt and registers no messaging socket until a human "
         "answers it:",
         file=sys.stderr,
@@ -583,17 +610,15 @@ def print_teardown(layout, reports):
         print("  kill " + " ".join(str(pid) for pid in pids))
     else:
         print(
-            "  # No pid resolved. Read each pane with "
-            "`herdr pane process-info --pane <id>` before you close it."
+            "  # No pid resolved. Read each pane as below before you close it."
         )
-    if pids:
-        for name, report in sorted(reports.items()):
-            if not isinstance(report.get("pid"), int):
-                pane = report.get("pane") or "<id>"
-                print(
-                    f"  # {name}: no pid, so the kill above misses it. Read it with "
-                    f"`herdr pane process-info --pane {pane}` before you close anything."
-                )
+    for name, report in sorted(reports.items()):
+        if not isinstance(report.get("pid"), int):
+            pane = report.get("pane") or layout["panes"].get(name, "<id>")
+            print(
+                f"  # {name}: no pid, so no kill stops it yet. Read it with "
+                f"`herdr pane process-info --pane {pane}` before you close anything."
+            )
     if layout["placement"] == "workspace":
         for workspace in layout["workspaces"]:
             print(f"  herdr workspace close {workspace}")

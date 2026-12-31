@@ -48,6 +48,7 @@ echo '{"result":{"panes":[{"agent":"claude"}]}}' >"$work/panes"
 touch "$work/down"; out="$("$N" reset 2>/dev/null)"; rm "$work/down"
 check "a failed reset is not reported as done" '[[ $out != *restored* ]]'
 check "a failed reset keeps the original"      '[ -e "$work/state/wT.orig" ]'
-"$N" reset >/dev/null
+touch "$work/nometa"; err="$("$N" reset 2>&1 >/dev/null)"; rm "$work/nometa"
+check "reset reports a topic it did not clear" '[[ $err == *"topic failed"* ]]'
 check "reset restores the original" '[ "$(cat "$work/label")" = General ]'
 exit "$fail"

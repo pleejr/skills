@@ -152,7 +152,7 @@ cmd_set() {
       >/dev/null 2>&1; then
       printf '%s\n' "$topic" >"$(state_file topic)" 2>/dev/null || true
     else
-      printf 'topic failed: space %s does not show it\n' "$(ws)" >&2
+      printf 'topic failed: space %s keeps its old topic, if it had one\n' "$(ws)" >&2
       topic=""
     fi
   fi
@@ -173,7 +173,8 @@ cmd_reset() {
   fi
 
   herdr workspace report-metadata "$(ws)" \
-    --source "$SOURCE_ID" --clear-token topic >/dev/null 2>&1 || true
+    --source "$SOURCE_ID" --clear-token topic >/dev/null 2>&1 ||
+    printf 'topic failed: space %s keeps its old topic, if it had one\n' "$(ws)" >&2
   rm -f "$(state_file topic)" 2>/dev/null || true
 
   if [ -f "$(state_file orig)" ]; then

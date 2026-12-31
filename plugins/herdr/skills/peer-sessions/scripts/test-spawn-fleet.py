@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Checks what spawn-fleet.py prints for the teardown. Starts nothing."""
-import contextlib, importlib.util, io, pathlib, sys
+"""Checks the trust test of spawn-fleet.py and what it prints for the teardown. Starts no session."""
+import contextlib, importlib.util, io, os, pathlib, shutil, subprocess, sys, tempfile
 
 here = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(here))
@@ -16,18 +16,43 @@ def teardown(alpha, beta):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         fleet.print_teardown(LAYOUT, {"alpha": {"pid": alpha, "pane": "wE:p4"},
-                                      "beta": {"pid": beta, "pane": "wE:p5"}})
+                                      "beta": {"pid": beta}})
     return out.getvalue()
 
 
+def git(*args, cwd):
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                   cwd=cwd, env=clean, check=True, capture_output=True)
+
+
+work = pathlib.Path(tempfile.mkdtemp())
+repo, plain = work / "repo", work / "plain"
+(repo / "sub").mkdir(parents=True)
+(plain / "sub").mkdir(parents=True)
+for root in (repo, repo / "nested", plain / "clone"):
+    root.mkdir(exist_ok=True)
+    git("init", "-q", cwd=root)
+git("commit", "-q", "--allow-empty", "-m", "x", cwd=repo)
+git("worktree", "add", "-q", str(work / "tree"), cwd=repo)
+trusted = {str(repo), str(plain)}
+trust = {place: fleet.is_trusted(str(work / place), trusted)
+         for place in ("repo", "repo/sub", "tree", "repo/nested", "plain/sub", "plain/clone", ".")}
+
 failed = False
 for name, ok in {
+    "a repository's subfolder and worktree share its trust": trust["repo"] and trust["repo/sub"] and trust["tree"],
+    "a subfolder outside a repository shares it too": trust["plain/sub"],
+    "a nested repository does not": not trust["repo/nested"] and not trust["plain/clone"],
+    "a parent of a trusted folder does not": not trust["."],
     "one missing pid is named, with its pane": "beta: no pid" in teardown(111, None)
     and "--pane wE:p5" in teardown(111, None),
     "the known pid is still in the kill line": "kill 111\n" in teardown(111, None),
     "nothing is named when every pid is known": "no pid" not in teardown(111, 222),
-    "no pid at all keeps the general note": "No pid resolved" in teardown(None, None),
+    "no pid at all still names each pane": "--pane wE:p4" in teardown(None, None)
+    and "--pane wE:p5" in teardown(None, None),
 }.items():
     print(("ok   " if ok else "FAIL ") + name)
     failed = failed or not ok
+shutil.rmtree(work)
 sys.exit(failed)
