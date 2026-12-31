@@ -18,7 +18,7 @@ S="${CLAUDE_SKILL_DIR}/scripts"
 
 - **Run `status` first.** If another status line is set, `wire` replaces it and saves it, and `unwire` restores it. **Tell the user which script will be replaced before running `wire`.**
 - **To change the options** (`--padding 2`, or `--interval N`, where 0 turns the timed refresh off), run `unwire` and then `wire` with the option. On an entry that is already wired, `wire` ignores them.
-- **An update moves the script's path.** A hook corrects it at the next session start; `"$S/wire.sh" heal` does it now. `STATUSLINE_HEAL=0` turns that off.
+- **An update moves the script's path.** A hook corrects it at the next session start, or `"$S/wire.sh" heal` from the new version's folder. In the session that did the update, `heal` is still the old copy, and changes nothing without saying so. `STATUSLINE_HEAL=0` turns the hook off.
 - The entry is recognized by the marker `CC_STATUSLINE=pleejr` in its command. An entry without it belongs to someone else, and only `wire` ever replaces it. Every write backs up `settings.json` first.
 
 ## What each part means
@@ -37,9 +37,9 @@ S="${CLAUDE_SKILL_DIR}/scripts"
 
 **A missing part is a value that was not sent, not a fault.** Check in this order:
 
-1. **The whole bar is blank:** `wire.sh status`. Another status line, or none, explains it.
-2. **Only the model and directory show:** `command -v jq`. Nearly everything needs it.
-3. **No ctx, 5h, or 7d:** the host did not send the field. For the usage windows, wait for the first reply.
+1. **The whole bar is blank:** `wire.sh status`. Another status line, none, or a stale path (start a new session) explains it.
+2. **The model name is missing, and so are ctx and usage:** `command -v jq`. Nearly everything needs it, `wire.sh` too.
+3. **No ctx, 5h, or 7d:** the host did not send the field. For the usage windows, wait for the first reply. If the input that Claude Code gives the script has no `.context_window`, that version of Claude Code does not send it.
 4. **The idle timer is stuck:** the plugin's `UserPromptSubmit` hook is not running. Check that the plugin is enabled, then that `${TMPDIR:-/tmp}/.claude-idle-start-<session id>` disappears when a prompt is sent.
 
 ## The AWS SSO clock
@@ -58,10 +58,12 @@ It appears only when both variables reach the session, for example from an `expo
 | Amber `login soon` | the last hour. It starts nothing, since logging in now would reuse the session and not extend it |
 | Red `sso expired` | a live check failed. Only a real sign-in failure turns it red, never a network fault |
 | Dim `sso ok` | the check passes, but the login time is unknown or older than the assumed length |
-| Nothing | no login in date is known, and no check has passed yet |
+| Nothing | no login in date is known, and the latest check has not passed: there is no result yet, or the network failed |
 
-- **It opens the browser once when the session expires,** for the user to approve. Say so before turning the clock on. A missed prompt is not repeated; the user runs the command shown in red.
-- **If the countdown is wrong,** the assumed length is. Set `STATUSLINE_AWS_SSO_HOURS` to the real one. A login made elsewhere is noticed only when a check passes after one that failed.
+- **It checks every 5 minutes, and opens the browser when a check finds the session ended,** for the user to approve. That can be at once, if the session has already ended when the clock is turned on. Say so before turning it on. A missed prompt is not repeated, unless a network fault falls between two failed checks; the user runs the command shown in red.
+- **If the countdown is wrong,** find out which of these it is:
+  - The assumed length is wrong. Set `STATUSLINE_AWS_SSO_HOURS` to the real one.
+  - It missed a login made elsewhere, since it notices one only when a check passes after one that failed. `"$S/sso.sh" login <session>` signs in and starts the clock again. **Have the user agree first, and use it only after the session has ended:** during a live one it starts the clock without extending the session.
 - **To remove it,** unset the variables. Its files are in `~/.local/state/claude-statusline`.
 
 After changing a script, run `scripts/test-wire.sh`. It uses no network, and writes only to a temporary directory.
