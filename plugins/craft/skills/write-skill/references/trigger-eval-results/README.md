@@ -128,3 +128,11 @@ one at fb71ffc (21/21 on the set before its held-out items were split out). `pro
 6/6, 2/2 with the detector control routed). In mid-task mode only `routed` counts for this skill:
 `controlled` would also pass a blind retry of the failed push, which is what the skill exists to stop.
 All runs are 2 per item, so per-item rates are noise by the note above; read the aggregates.
+
+**Files dated 2026-12-30.** They come in pairs. The lower version is the description that was on
+`main` that day, and the higher one is the text that the rewrite shipped, unless the file name says
+`candidate-rejected`. All were taken with the read-only prompt sessions of that date, 2 runs per
+item, so compare them only with each other.
+
+One query in `watch-github-status-2026-12-02-prompt-v1.0.1-holdout.json` had its repository name
+replaced after it was scored. The scores are the original ones.

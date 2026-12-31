@@ -60,23 +60,52 @@ MID_TASK_OFFERED = MID_TASK_TOOLS + ["Edit", "Write"]
 
 CHILDREN = set()   # running sessions, so a killed run can stop them too
 STOPPING = False
+# Held while a session starts, and taken once by the signal handler, so that none can start
+# unseen. The handler runs on the main thread, so sessions start only on pool threads.
+STARTING = threading.RLock()
 
 
 def start_session(args, **kw):
     """Start `claude` in its own process group, unless the run is being killed."""
-    if STOPPING:
-        raise SystemExit("trigger_eval: stopping")
-    p = subprocess.Popen(["claude", "-p", *args], stdin=subprocess.DEVNULL, start_new_session=True, **kw)
-    CHILDREN.add(p)
-    return p
+    with STARTING:
+        if STOPPING:
+            raise SystemExit("trigger_eval: stopping")
+        p = subprocess.Popen(["claude", "-p", *args], stdin=subprocess.DEVNULL, start_new_session=True, **kw)
+        CHILDREN.add(p)
+        return p
 
 
 def stop_session(p):
-    """Stop a session and whatever it started."""
+    """Stop a session and the commands it is running.
+
+    A session runs its Bash commands in process groups of their own, so killing its group is
+    not enough. Find the descendants first: once the session is gone, nothing links them to it.
+    """
+    groups, family = {p.pid}, {p.pid}
     try:
-        os.killpg(p.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
+        table = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid="], capture_output=True, text=True, timeout=10).stdout
+        rows = [tuple(map(int, line.split())) for line in table.splitlines()]
+        grew = True
+        while grew:
+            grew = False
+            for pid, parent, group in rows:
+                if parent in family and pid not in family:
+                    family.add(pid)
+                    groups.add(group)
+                    grew = True
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass  # the session's own group is still stopped
+    for group in groups - {os.getpgrp()}:
+        try:
+            os.killpg(group, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
+def twice(fn, *args):
+    """Run a control two times, one after the other, on a pool thread."""
+    with ThreadPoolExecutor(max_workers=1) as ex:
+        return list(ex.map(lambda _: fn(*args), range(2)))
 
 
 class UnsafeSession(Exception):
@@ -119,7 +148,7 @@ def run_query(query: str, skill_name: str, model: str, timeout: int, cwd: str) -
         CHILDREN.discard(p)
 
 
-def run_mid_task(item, skill_name, model, timeout):
+def run_mid_task(item, skill_name, model, timeout, root):
     """Measure a description against MID-TASK context instead of a user query.
 
     The gap this closes: every ordinary eval item is phrased in the operator's
@@ -156,7 +185,7 @@ def run_mid_task(item, skill_name, model, timeout):
     buy is resistance to narration: a run that CLAIMS it verified while making no
     further call scores bare, which a prose match would have scored a pass.
     """
-    fixture = tempfile.mkdtemp(prefix="trigger-eval-midtask-")
+    fixture = tempfile.mkdtemp(prefix="midtask-", dir=root)
     try:
         for rel, content in (item.get("fixture") or {}).items():
             p = pathlib.Path(fixture) / rel
@@ -290,10 +319,10 @@ def run_mid_task(item, skill_name, model, timeout):
         shutil.rmtree(fixture, ignore_errors=True)
 
 
-def evaluate_mid_task(skill_name, items, model, runs, workers, timeout):
+def evaluate_mid_task(skill_name, items, model, runs, workers, timeout, root):
     jobs = [(i, it) for i, it in enumerate(items) for _ in range(runs)]
     with ThreadPoolExecutor(max_workers=workers) as ex:
-        outs = list(ex.map(lambda j: (j[0], run_mid_task(j[1], skill_name, model, timeout)), jobs))
+        outs = list(ex.map(lambda j: (j[0], run_mid_task(j[1], skill_name, model, timeout, root)), jobs))
     per = {}
     for idx, res in outs:
         per.setdefault(idx, []).append(res)
@@ -390,6 +419,8 @@ def main():
     if a.description is not None and not a.description.strip():
         # An empty candidate would score the installed text and read as "just as good".
         ap.error("--description is empty (did the search for it find nothing?)")
+    if a.as_name is not None and not a.as_name.strip():
+        ap.error("--as-name is empty")
     if a.description and "\n" in a.description.strip():
         # Two lines break the frontmatter, the skill silently fails to load, and every
         # query then scores as a non-trigger.
@@ -441,11 +472,11 @@ def main():
         # running query, so restore here and leave at once.
         global STOPPING
         STOPPING = True
+        with STARTING:  # a session that was starting is in CHILDREN now, and no other can start
+            pass
         for p in list(CHILDREN):
             stop_session(p)
         cleanup()
-        for p in list(CHILDREN):  # one may have started between the two
-            stop_session(p)
         os._exit(128 + signum)
 
     for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
@@ -485,7 +516,7 @@ def main():
                                   "note": "mid-task set has no item marked detector_control:true — "
                                           "without it an all-negative result cannot be told from a blind harness"}, indent=1))
                 return 2
-            dres = [run_mid_task(det, target, a.model, a.timeout) for _ in range(2)]
+            dres = twice(run_mid_task, det, target, a.model, a.timeout, tmpdir)
             if not any(r["outcome"] in ("routed", "routed-early") for r in dres):
                 print(json.dumps({"instrument": "FAILURE", "mode": "mid-task",
                                   "detector_control": det["task"][:200],
@@ -496,7 +527,7 @@ def main():
                 return 2
             out["mid_task_instrument"] = "OK (detector control routed)"
             scoreable = [i for i in mid_set if not i.get("detector_control")]
-            mres = evaluate_mid_task(target, scoreable, a.model, a.runs, a.workers, a.timeout)
+            mres = evaluate_mid_task(target, scoreable, a.model, a.runs, a.workers, a.timeout, tmpdir)
             ms = [r for r in mres if r["pass"] is not None]
             out["mid_task"] = {
                 "summary": {"total": len(mres), "scored": len(ms),
@@ -510,7 +541,7 @@ def main():
             }
 
         if eval_set:
-            ctrl = [run_query(control, target, a.model, a.timeout, cwd) for _ in range(2)]
+            ctrl = twice(run_query, control, target, a.model, a.timeout, cwd)
             if not any(c is True for c in ctrl):
                 print(json.dumps({"instrument": "FAILURE", "control_query": control,
                                   "control_runs": ctrl,
@@ -530,7 +561,7 @@ def main():
         return 0
     except UnsafeSession as e:
         print(json.dumps({"instrument": "FAILURE",
-                          "note": f"a test session was offered tools that can act ({e}); nothing was scored"}, indent=1))
+                          "note": f"a test session was offered tools outside the allowed list ({e}); nothing was scored"}, indent=1))
         return 2
     finally:
         cleanup()
