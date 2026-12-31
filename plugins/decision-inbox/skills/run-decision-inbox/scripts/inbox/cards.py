@@ -4,6 +4,8 @@ import re
 DECISION = re.compile(r"^\s*\*\*Decision:?\*\*:?[ \t]*", re.M)
 ACTIONS = re.compile(r"^\s*\*\*Actions?:?\*\*:?", re.M)
 # A bold list item, or any numbered one, since skipping one would shift what "2" means.
+# A later section, such as "**Actions:**" or "**Outside scope:**", ends the options.
+HEADING = re.compile(r"^\s*\*\*[^*]+(?::\*\*|\*\*:)")
 OPTION = re.compile(r"^(?:(\d+)[.)]|[-*])\s+\*\*(.+?)\*\*\s*(.*)$")
 PLAIN = re.compile(r"^(\d+)[.)]\s+(.+)()$")
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
@@ -39,27 +41,28 @@ def parse(text):
     if not found:
         kind = "action" if last_outside_fences(ACTIONS, text) else "idle"
         return {"kind": kind, "question": "", "context": text, "options": [], "standing": [], "hardStop": False}
+    question, options, rest = [], [], []  # rest is everything else, still shown on the card.
     asked_text = text[found.end():]
-    for start, end in reversed(fences(asked_text)):
-        asked_text = asked_text[:start] + asked_text[end:]
-    steps = ACTIONS.search(asked_text)
-    question, options, closing, gap = [], [], [], False
-    for line in asked_text[:steps.start() if steps else None].splitlines():
-        option = OPTION.match(line) or PLAIN.match(line)
+    spans, offset, gap, ended = fences(asked_text), 0, False, False
+    for raw in asked_text.splitlines(keepends=True):
+        line, fenced = raw.rstrip(), any(a <= offset < b for a, b in spans)
+        offset += len(raw)
+        ended = ended or (not fenced and bool(options) and bool(HEADING.match(line)))
+        option = None if fenced or ended else OPTION.match(line) or PLAIN.match(line)
         if option:
             options.append({"mark": option[1] or "", "title": option[2].strip().rstrip(":"),
                             "detail": option[3].lstrip(":., ").strip()})
-        elif options and line.strip() and gap and not line[0].isspace():
-            closing.append(line.strip())  # A remark after the list is not part of its last option.
-        elif options and line.strip():
+        elif fenced or ended or not line or (options and gap and not line[0].isspace()):
+            rest.append(line)
+        elif options:
             options[-1]["detail"] = (options[-1]["detail"] + " " + line.strip()).strip()
-        elif line.strip():
+        else:
             question.append(line.strip())
-        gap = not line.strip()
+        gap = not line
     standing = [o for o in options if o["title"].lower().startswith(STANDING)]
-    asked = " ".join(question)
+    asked, before = " ".join(question), text[:found.start()].strip()
     return {
-        "kind": "decision", "question": asked, "context": "\n\n".join(filter(None, [text[:found.start()].strip(), *closing])),
+        "kind": "decision", "question": asked, "context": "\n\n".join(filter(None, [before, "\n".join(rest).strip()])),
         "options": [o for o in options if o not in standing], "standing": standing,
         "hardStop": bool(re.search(r"\bhard stop\b", asked, re.I)),
     }

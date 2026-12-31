@@ -69,17 +69,18 @@ class Board:
                 self._record(session, message_id, sent, "sending")
             except OSError as error:
                 raise Refused(500, f"Nothing was sent, because the log cannot be written: {error}") from error
+            unclear = ""
             try:
                 self.host.send(session_id, sent)
-            except HostUnsure:
-                pass  # It may have gone in, so look for it as usual.
+            except HostUnsure as error:
+                unclear = f": {error}"  # It may have gone in, so look for it as usual.
             except HostError as error:
                 self._outcome(session, message_id, sent, "failed")
                 raise Refused(502, f"Nothing was sent. {error}") from error
             arrived = self._arrived(session, bookmark, sent)
             # An unconfirmed card stays, since the session may still be waiting.
             (self._answered if arrived else self._unconfirmed)[session_id] = message_id
-            self._outcome(session, message_id, sent, "arrived" if arrived else "unconfirmed")
+            self._outcome(session, message_id, sent, "arrived" if arrived else "unconfirmed" + unclear)
             return arrived
 
     def _arrived(self, session, bookmark, sent):

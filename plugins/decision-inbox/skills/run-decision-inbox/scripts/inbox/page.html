@@ -136,7 +136,7 @@ function drawCard() {
     el('div', {className: 'dim'}, [c.label, c.topic, since(c.at)].filter(Boolean).join(', ')),
     c.question ? el('h2', {}, ...inline(c.question)) : null, c.context ? prose(c.context) : null)
   main.append(card)
-  if (c.unconfirmed) card.append(el('p', {className: 'alert'}, 'An answer was typed into this session but not confirmed. Check its terminal before you send again.'))
+  if (c.unconfirmed) card.append(el('p', {className: 'alert'}, 'An answer may have been typed into this session, but it is not confirmed. Check its terminal before you send again.'))
   if (c.kind === 'blocked') {
     card.append(el('p', {}, 'Permission prompts can only be answered in the terminal.'), focus)
     return
@@ -204,7 +204,7 @@ async function submit() {
       cards = cards.filter(x => key(x) !== sentFrom)
       if (current === sentFrom) current = cards[0] ? key(cards[0]) : null
     } else {
-      notice = {bad: true, text: `Typed into ${c.label}, but not confirmed. Check its terminal.`}
+      notice = {bad: true, text: `An answer to ${c.label} is not confirmed. Check its terminal.`}
       if (current === sentFrom) drawn = ''  // Draw it again, so a resend needs a new choice.
       cards = cards.map(x => key(x) === sentFrom ? {...x, unconfirmed: true} : x)
     }

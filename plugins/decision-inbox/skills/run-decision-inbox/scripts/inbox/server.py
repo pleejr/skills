@@ -1,4 +1,5 @@
 """Serve the page and a small JSON API to this computer only."""
+import hashlib
 import hmac
 import json
 import threading
@@ -8,7 +9,17 @@ from pathlib import Path
 from .board import Refused
 from .model import HostError
 
-PAGE = Path(__file__).with_name("page.html")
+HERE = Path(__file__).resolve().parent
+PAGE = (HERE / "page.html").read_text(encoding="utf-8")  # Kept, since an update can delete this folder.
+
+
+def version():
+    """Changes with the code, so that start can replace a server left over from before an update."""
+    files = sorted([*HERE.rglob("*.py"), HERE / "page.html"])
+    return "decision-inbox " + hashlib.sha256(b"\0".join(f.read_bytes() for f in files)).hexdigest()[:16]
+
+
+VERSION = version()
 POLICY = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
           "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
@@ -40,9 +51,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         part = self.part()
         if part == "":
-            return self.reply(200, PAGE.read_text(encoding="utf-8"), "text/html")
+            return self.reply(200, PAGE, "text/html")
         if part == "ping":
-            return self.reply(200, "decision-inbox", "text/plain")
+            return self.reply(200, VERSION, "text/plain")
         if part != "cards":
             return self.reply(404, {"error": "Not found"})
         try:

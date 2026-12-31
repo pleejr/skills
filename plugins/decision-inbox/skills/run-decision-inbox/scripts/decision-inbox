@@ -23,7 +23,7 @@ from inbox.agents import READERS  # noqa: E402
 from inbox.board import Board  # noqa: E402
 from inbox.hosts import HOSTS  # noqa: E402
 from inbox.model import HostError  # noqa: E402
-from inbox.server import bind  # noqa: E402
+from inbox.server import VERSION, bind  # noqa: E402
 
 
 def state_dir():
@@ -57,11 +57,24 @@ def call(state, part, data=None):
         return reply.read()
 
 
-def is_running(state):
+def running_version(state):
+    """The version of the inbox on the saved port, or "" when there is none."""
     try:
-        return bool(state) and call(state, "ping") == b"decision-inbox"
+        found = call(state, "ping").decode() if state else ""
+        return found if found.startswith("decision-inbox ") else ""
     except (OSError, ValueError, HTTPException):
-        return False
+        return ""
+
+
+def is_running(state):
+    return bool(running_version(state))
+
+
+def shut_down(state):
+    call(state, "stop", b"{}")
+    deadline = time.monotonic() + 5
+    while is_taken(state) and time.monotonic() < deadline:
+        time.sleep(0.05)
 
 
 def is_taken(state):
@@ -85,7 +98,10 @@ def start(folder, host):
 
 def start_locked(folder, host):
     state = read_state(folder)
-    running = is_running(state)
+    found = running_version(state)
+    running = found == VERSION
+    if found and not running:
+        shut_down(state)  # It runs older code. The new one takes over the same link.
     if not running:
         if is_taken(state):
             state = {}  # Another program has the port, and the check above showed it the secret.
@@ -114,7 +130,7 @@ def stop(folder, host):
     state = read_state(folder)
     if not is_running(state):
         return print("Not running.")
-    call(state, "stop", b"{}")
+    shut_down(state)
     print("Stopped.")
 
 

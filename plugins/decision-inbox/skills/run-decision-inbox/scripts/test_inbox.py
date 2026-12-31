@@ -95,6 +95,10 @@ class Cards(unittest.TestCase):
     def test_later_steps_and_fences_are_not_options(self):
         card = parse("**Decision:** Go?\n1. **A**: x\n```\n1. echo\n```\n2. **B**: y\n\n**Actions:**\n1. Log in")
         self.assertEqual([o["title"] for o in card["options"]], ["A", "B"])
+        self.assertIn("1. echo", card["context"])  # Not an option, but still shown.
+        self.assertIn("1. Log in", card["context"])
+        card = parse("**Decision:** Go?\n1. **A**: x\n2. **B**: y\n\n**Outside scope:**\n- **Pin**: stale")
+        self.assertEqual([o["title"] for o in card["options"]], ["A", "B"])
 
     def test_a_closing_remark_is_not_part_of_an_option(self):
         card = parse("**Decision:** Go?\n\n1. **A**: keep\n\n   indented\n2. **B**: drop\n\nI recommend A.")
@@ -166,7 +170,7 @@ class Answering(Case):
             raise HostUnsure("late")
         self.host.on_send = late
         self.assertFalse(self.board.answer("p1", "m1", "yes"))
-        self.assertEqual(self.outcomes(), ["sending", "unconfirmed"])
+        self.assertEqual(self.outcomes(), ["sending", "unconfirmed: late"])
 
     def test_stale_working_and_blocked_are_refused(self):
         self.add(user("typed in the terminal"), assistant("m2", "New question"))
