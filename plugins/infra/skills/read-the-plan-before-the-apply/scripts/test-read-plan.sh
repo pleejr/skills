@@ -12,10 +12,16 @@ import json, os, sys
 def rc(address, actions, **change): return {"address": address, "change": {"actions": actions, **change}}
 policy = {"Statement": [{"Effect": "Allow", "Action": ["s3:GetObject"], "Resource": "*"}], "Version": "2012-10-17"}
 wider = json.loads(json.dumps(policy)); wider["Statement"][0]["Effect"] = "Deny"
-plan = {"format_version": "1.2", "planned_values": {}, "resource_changes": [
+plan = {"format_version": "1.2", "planned_values": {},
+  "output_changes": {"url": {"actions": ["update"], "before": "hunter2m", "after": "hunter2n"}, "same": {"actions": ["no-op"]}},
+  "resource_changes": [
   rc("a.same", ["no-op"], before={}, after={}),
   rc("a.imported", ["no-op"], before={}, after={}, importing={"id": "x"}),
-  rc("a.replaced", ["delete", "create"], before={"n": 1}, after={"n": 2}, before_sensitive={"set": True}, replace_paths=[["n"], ["s", {"pw": "hunter2g"}], ["set", "hunter2h"]]),
+  rc("a.replaced", ["delete", "create"], before={"n": 1}, after={"n": 2}, before_sensitive={"set": True, "list": [False, True]},
+     replace_paths=[["n"], ["s", {"pw": "hunter2g"}], ["set", "hunter2h"], ["list", "hunter2i"], ["list", -5], ["list", 0]]),
+  {**rc("a.moved", ["no-op"], before={}, after={}), "previous_address": "a.old"},
+  rc("a.keys", ["update"], before={"m": {"hunter2j": "x"}}, after={"m": {"hunter2k": "y"}}, before_sensitive={"m": True}, after_sensitive={"m": True}),
+  rc("a.late_secret", ["update"], before={"pw": "hunter2l"}, after={}, after_unknown={"pw": True}, before_sensitive={"pw": True}),
   rc("a.new_policy", ["update"], before={"doc": None}, after={"doc": "{}"}),
   rc("a.retyped", ["update"], before={"flag": 1}, after={"flag": True}),
   rc("a.was_secret", ["update"], before={"key": "hunter2a"}, after={"key": "hunter2b"}, before_sensitive={"key": True}),
@@ -38,22 +44,30 @@ json.dump({**plan, "errored": True}, open(os.path.join(sys.argv[1], "errored.jso
 json.dump({**plan, "resource_changes": [{"address": "a.broken"}]}, open(os.path.join(sys.argv[1], "broken.json"), "w"))
 json.dump({**plan, "resource_changes": [rc("a.n", ["update"], replace_paths=5)]}, open(os.path.join(sys.argv[1], "number.json"), "w"))
 json.dump({**plan, "resource_changes": None}, open(os.path.join(sys.argv[1], "none.json"), "w"))
+json.dump({**plan, "output_changes": {"url": {}}}, open(os.path.join(sys.argv[1], "output.json"), "w"))
 json.dump({"values": {}}, open(os.path.join(sys.argv[1], "state.json"), "w"))
 PY
 
 out="$(python3 "$here/read-plan.py" "$work/plan.json")"; code=$?
 [ "$code" = 0 ] && echo "ok   exit 0" || { echo "FAIL exit $code"; fail=1; }
-has   "counts the addresses"            "14 address(es) with an action"
+has   "counts the addresses"            "17 address(es) with an action"
 hasnt "leaves out a no-op"              "a.same"
 has   "keeps an import"                 "a.imported (import)"
 has   "shows a replacement"             "delete+create  a.replaced"
 has   "says what forces a replacement"  "replaced because of: n"
 has   "hides an element in a path"       "replaced because of: s.<element>"
 has   "and one that is a marked value"   "replaced because of: set.<element>"
+has   "and one in a list that holds a mark" "replaced because of: list.<element>"
+has   "but names a plain index"         "replaced because of: list.0"
+has   "shows a move"                    "no-op  a.moved (moved from a.old)"
+has   "hides the keys of a marked map"  ".m: <sensitive: changed>"
+has   "marks an unresolved secret"      ".pw: <sensitive: unknown until apply>"
+has   "names an output that changes"    "update  url"
+hasnt "and not one that does not"       "no-op  same"
 has   "does not call JSON text"          '.doc: null -> "{}"'
 has   "sees a change of type"            ".flag: 1 -> true"
 has   "hides a value marked before only" ".key: <sensitive: changed>"
-has   "hides a value inside a marked list" ".auth[0].token: <sensitive: changed>"
+has   "hides a value inside a marked list" ".auth: <sensitive: changed>"
 has   "says so when only a mark moved"  "no attribute value moved"
 has   "flags a one-line document"       '"{a: 1,}" -> "{a: 2,}"  (text, not JSON: read by hand)'
 has   "shows a nested attribute"        ".check[0].timeout: 5 -> 9"
@@ -70,6 +84,7 @@ python3 "$here/read-plan.py" "$work/errored.json" >/dev/null 2>&1; [ $? = 1 ] &&
 python3 "$here/read-plan.py" "$work/state.json" >/dev/null 2>&1; [ $? = 2 ] && echo "ok   a state file exits 2" || { echo "FAIL state"; fail=1; }
 python3 "$here/read-plan.py" "$work/broken.json" >/dev/null 2>&1; [ $? = 2 ] && echo "ok   a broken entry exits 2" || { echo "FAIL broken"; fail=1; }
 python3 "$here/read-plan.py" "$work/number.json" >/dev/null 2>&1; [ $? = 2 ] && echo "ok   a malformed path list exits 2" || { echo "FAIL number"; fail=1; }
+python3 "$here/read-plan.py" "$work/output.json" >/dev/null 2>&1; [ $? = 2 ] && echo "ok   a broken output exits 2" || { echo "FAIL output"; fail=1; }
 python3 "$here/read-plan.py" "$work/none.json" >/dev/null 2>&1; [ $? = 0 ] && echo "ok   a plan with no changes exits 0" || { echo "FAIL none"; fail=1; }
 [[ $out != *'.doc: null -> "{}"  (text'* ]] && echo "ok   and gives JSON no note" || { echo "FAIL note on JSON"; fail=1; }
 exit "$fail"

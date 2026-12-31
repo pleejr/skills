@@ -61,7 +61,7 @@ found = re.findall(r'(?ms)^((?:#[^\n]*\n)*)((?:variable|output) "[^"]+" \{.*?^\}
 open(sys.argv[1], "w").write("\n\n".join(c + b for c, b in sorted(found, key=lambda f: f[1])) + "\n")
 PY
 chmod +x "$work/attached-stub"
-printf '%s\n' '# --- network ---' '' 'variable "zeta" {' '}' '' '# --- compute ---' '' '# Alpha.' 'variable "alpha" {' '}' >"$work/s.tf"
+printf '%s\n' '# --- network ---' '' 'variable "zeta" {' '}' '' '# --- compute ---' '' 'variable "alpha" {' '}' >"$work/s.tf"
 out="$(python3 "$here/tfsort_safe.py" --tfsort-bin "$work/attached-stub" "$work/s.tf")"
 check "a comment that stands apart is restored, still apart" '[[ $out == *restored* ]] && grep -A1 "compute" "$work/s.tf" | tail -1 | grep -q "^$"'
 

@@ -3,7 +3,8 @@
 
   read-plan.py PLAN.json        PLAN.json is the output of `tofu show -json <planfile>`
 
-First every address with an action, then for each update every attribute that moves.
+First every address with an action, or moved to a new address, then for each update every
+attribute that moves, then the names of the root outputs that change.
 A replacement is listed with the attributes that force it, where the plan names them.
 A string that holds a JSON document (a policy, an ACL, a dashboard) is compared by
 structure, because providers rewrite its text and a text diff is mostly reformatting.
@@ -30,9 +31,10 @@ def flat(value, path=""):
         yield path, value
 
 
-def under(path, marks):
-    """True when path is one of marks, or inside one."""
-    return any(m == "" or path == m or path.startswith((m + ".", m + "[")) for m in marks)
+def mark_over(path, marks):
+    """The shortest of marks that is path or holds it, else None."""
+    return min((m for m in marks if m == "" or path == m or path.startswith((m + ".", m + "["))),
+               key=len, default=None)
 
 
 def document(value):
@@ -70,15 +72,27 @@ def walk(path, before, after):
         yield path, before, after
 
 
+def mark_below(mark, step):
+    """The sensitive mark that applies to what step leads to, given the mark above it."""
+    if isinstance(mark, dict):
+        return mark.get(step) if isinstance(step, str) else None
+    if isinstance(mark, list):
+        if type(step) is int and 0 <= step < len(mark):
+            return mark[step]
+        # The step is an element of a set, by value, so which mark is its own is not known.
+        return any(value is True for _, value in flat(mark))
+    return mark
+
+
 def named(path, change):
     """A path to an attribute, without the steps that are a value: an element of a set can be one."""
     marks, steps = [change.get("before_sensitive"), change.get("after_sensitive")], []
     for step in path:
-        shown = isinstance(step, (str, int)) and True not in marks
+        below = [mark_below(mark, step) for mark in marks]
+        by_value = any(isinstance(mark, list) and found is True for mark, found in zip(marks, below))
+        shown = isinstance(step, (str, int)) and True not in marks and not by_value
         steps.append(str(step) if shown else "<element>")
-        marks = [True if m is True else m.get(step) if isinstance(m, dict) and isinstance(step, str)
-                 else m[step] if isinstance(m, list) and type(step) is int and step < len(m) else None
-                 for m in marks]
+        marks = below
     return ".".join(steps)
 
 
@@ -87,18 +101,21 @@ def show_update(change):
     secret = [p for side in ("before_sensitive", "after_sensitive")
               for p, v in flat(change.get(side)) if v is True]
     late = [p for p, v in flat(change.get("after_unknown")) if v is True]
-    shown = 0
+    shown, hidden = 0, set()
     for path in sorted(set(before) | set(after) | set(late)):
         old, new = before.get(path, ABSENT), after.get(path, ABSENT)
-        if under(path, late):
-            print(f"    {path}: <unknown until apply>")
-            shown += 1
-            continue
-        if type(old) is type(new) and old == new:
+        unknown = mark_over(path, late) is not None
+        if not unknown and type(old) is type(new) and old == new:
             continue
         shown += 1
-        if under(path, secret):
-            print(f"    {path}: <sensitive: changed>")
+        # The keys below a mark are as private as the values, so name only the marked attribute.
+        if (over := mark_over(path, secret)) is not None:
+            state = "unknown until apply" if unknown else "changed"
+            if (over, state) not in hidden:
+                print(f"    {over or '(the whole resource)'}: <sensitive: {state}>")
+                hidden.add((over, state))
+        elif unknown:
+            print(f"    {path}: <unknown until apply>")
         elif (doc_old := document(old)) is not None and (doc_new := document(new)) is not None:
             found = list(walk("", doc_old, doc_new))
             print(f"    {path}: {len(found)} structural difference(s)")
@@ -139,11 +156,19 @@ def main():
             for rc in listed):
         print("read-plan: an entry in resource_changes has no address or change", file=sys.stderr)
         return 2
+    moving = plan.get("output_changes") or {}
+    if not isinstance(moving, dict) or not all(
+            isinstance(c, dict) and isinstance(c.get("actions"), list) for c in moving.values()):
+        print("read-plan: an entry in output_changes has no actions", file=sys.stderr)
+        return 2
     changes = [rc for rc in listed
-               if rc["change"]["actions"] != ["no-op"] or rc["change"].get("importing")]
+               if rc["change"]["actions"] != ["no-op"] or rc["change"].get("importing")
+               or rc.get("previous_address")]
     print(f"{len(changes)} address(es) with an action")
     for rc in changes:
         mark = " (import)" if rc["change"].get("importing") else ""
+        if rc.get("previous_address"):
+            mark += f" (moved from {rc['previous_address']})"
         print(f"  {'+'.join(rc['change']['actions'])}  {rc['address']}{mark}")
         for path in rc["change"].get("replace_paths") or []:
             print(f"    replaced because of: {named(path, rc['change'])}")
@@ -153,6 +178,12 @@ def main():
     for rc in updates:
         print(f"  {rc['address']}")
         show_update(rc["change"])
+    outputs = {name: change["actions"] for name, change in moving.items()
+               if change["actions"] != ["no-op"]}
+    if outputs:
+        print("\noutputs that change")
+    for name, actions in sorted(outputs.items()):
+        print(f"  {'+'.join(actions)}  {name}")
     return 0
 
 

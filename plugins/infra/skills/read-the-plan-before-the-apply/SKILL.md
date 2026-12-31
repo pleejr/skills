@@ -46,10 +46,10 @@ tofu plan -lock=false -out="$plan_dir/tfplan" && tofu show -json "$plan_dir/tfpl
 python3 "${CLAUDE_SKILL_DIR}/scripts/read-plan.py" "$plan_dir/plan.json"
 ```
 
-It lists each address with an action, then each attribute that moves in an update, and what forces a replacement where the plan names it. This turns "3 target groups change" into "only `health_check.timeout` moves, so nothing restarts".
+It lists each address with an action, then each attribute that moves in an update, what forces a replacement where the plan names it, and the root outputs that change. A resource that only moved shows as `(moved from …)`. This turns "3 target groups change" into "only `health_check.timeout` moves, so nothing restarts".
 
-- **`<unknown until apply>`** means unverified. Never report it as no change.
-- **`<sensitive: changed>`** counts as read on an attribute that was predicted. On any other, it is unexplained.
+- **`<unknown until apply>`**, or `<sensitive: unknown until apply>`, means unverified. Never report it as no change.
+- **`<sensitive: changed>`** names the marked attribute and not the keys inside it. It counts as read on an attribute that was predicted. On any other, it is unexplained.
 - **`no attribute value moved`** under an update: as a rule, only the mark for sensitive moved.
 - **`N structural difference(s)`** compares a policy, ACL, or dashboard by its content. Providers rewrite the text of these, so one new group member can show as a 211-line diff. Report the structural count, never the line count, and read what each difference is.
 - **`text, not JSON: read by hand`** covers formats such as HuJSON. Remove the comments and parse both sides rather than trusting a text diff.
