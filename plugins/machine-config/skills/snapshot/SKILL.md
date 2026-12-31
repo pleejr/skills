@@ -44,7 +44,7 @@ claude plugin install machine-config@pleejr      # brings the hooks
 Then give the repo a **private** remote and run `git push -u origin HEAD:main`, where `main` is its default branch, or losing the machine loses the snapshot too. From then on it runs by itself:
 
 - **When a session ends,** `autosave.sh` saves, commits, and pushes if something changed. It runs detached, so closing the window does not stop it.
-- **When a session starts,** a hook installs shared output styles, and warns about drift, a refused save, an unfinished merge that blocks the save, or a style it could not back up. **It says nothing about a commit or push that failed,** which section 1 finds.
+- **When a session starts,** a hook installs shared output styles, and warns about drift, a refused save, an unfinished merge that blocks the save, or a style it could not replace. **It says nothing about a commit or push that failed,** which section 1 finds.
 
 On a machine without the plugin, `"$S/install.sh"` wires the save, and `--remove` undoes it. It adds the drift warning and the shared styles only when `session-checks.d/` exists in the config directory. With the plugin on, it only removes its own older wiring.
 

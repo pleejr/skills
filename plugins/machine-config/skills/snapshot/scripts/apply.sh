@@ -163,6 +163,26 @@ mc_forget() { # <name> — drop this name's row
   awk -v n="$1" '$2 != n' "$manifest" > "$tmp" 2>/dev/null && mv -f "$tmp" "$manifest"
 }
 
+# Every overwrite and removal below goes through these, and one that cannot be done is reported
+# as not done: "could not ..." on stderr, the old file untouched, and exit 4 at the end.
+failed=0
+could_not() { echo "apply: could not $1; left as it was" >&2; failed=1; }
+back_up() { # <file> — keep a copy beside it, never on top of an earlier one
+  local base n=0 bak
+  base="$1.bak.$(date +%Y%m%d%H%M%S)"; bak="$base"
+  while [ -e "$bak" ]; do n=$((n+1)); bak="$base-$n"; done
+  cp "$1" "$bak" || { rm -f "$bak"; return 1; }
+}
+put() { # <file> — replace it with stdin, whole or not at all; its mode and a symlink survive
+  local tmp="$1.tmp.$$" ok=1
+  { [ ! -e "$1" ] || cp -p "$1" "$tmp"; } && cat > "$tmp" || ok=0
+  if [ "$ok" -eq 1 ]; then
+    if [ -L "$1" ]; then cat "$tmp" > "$1" || ok=0; else mv -f "$tmp" "$1" || ok=0; fi
+  fi
+  rm -f "$tmp"
+  [ "$ok" -eq 1 ]
+}
+
 # The stores, most-local first, and the paths within them.
 styles_dirs="$(mc_styles_dirs "$repo")"
 styles_dst="$CFG/output-styles"
@@ -327,9 +347,10 @@ if [ -n "$repo" ] && [ "$do_settings" -eq 1 ]; then
     jq -n --argjson cur "$(jq . "$settings")" --argjson sh "$safe_shared" \
       '$sh | to_entries[] | select(.value != ($cur[.key])) | "  \(.key): \($cur[.key] // "unset") -> \(.value)"' -r
     if [ "$check_only" -eq 0 ]; then
-      cp "$settings" "$settings.bak.$(date +%Y%m%d%H%M%S)"
-      printf '%s\n' "$merged" > "$settings"
-      echo "apply: merged shared prefs into $settings (backup alongside)"
+      if ! back_up "$settings"; then could_not "back up $settings"
+      elif ! printf '%s\n' "$merged" | put "$settings"; then could_not "write $settings"
+      else echo "apply: merged shared prefs into $settings (backup alongside)"
+      fi
     fi
   fi
 fi
@@ -395,7 +416,8 @@ while IFS="$(printf '\t')" read -r name src; do
     drift=1
     echo "apply: output style '$name' -> not installed here"
     if [ "$check_only" -eq 0 ]; then
-      mkdir -p "$styles_dst" && cp "$src" "$dst" && mc_record "$name" "$src_sum"
+      { mkdir -p "$styles_dst" && put "$dst" < "$src"; } || { could_not "write $dst"; continue; }
+      mc_record "$name" "$src_sum"
       echo "apply: installed $dst"
     fi
     continue
@@ -429,8 +451,9 @@ while IFS="$(printf '\t')" read -r name src; do
     drift=1
     echo "apply: output style '$name' -> shared copy updated"
     if [ "$check_only" -eq 0 ]; then
-      cp "$dst" "$dst.bak.$(date +%Y%m%d%H%M%S)" || { echo "apply: could not back up $dst; left as it was" >&2; continue; }
-      cp "$src" "$dst" && mc_record "$name" "$src_sum"
+      back_up "$dst" || { could_not "back up $dst"; continue; }
+      put "$dst" < "$src" || { could_not "write $dst"; continue; }
+      mc_record "$name" "$src_sum"
       echo "apply: updated $dst (backup alongside)"
     fi
     continue
@@ -440,8 +463,9 @@ while IFS="$(printf '\t')" read -r name src; do
   # style that predates the shared one under the same name. Never overwritten on its own.
   drift=1
   if [ "$force" -eq 1 ]; then
-    cp "$dst" "$dst.bak.$(date +%Y%m%d%H%M%S)" || { echo "apply: could not back up $dst; left as it was" >&2; continue; }
-    cp "$src" "$dst" && mc_record "$name" "$src_sum"
+    back_up "$dst" || { could_not "back up $dst"; continue; }
+    put "$dst" < "$src" || { could_not "write $dst"; continue; }
+    mc_record "$name" "$src_sum"
     echo "apply: FORCED output style '$name' over a local copy this machine did not install (backup alongside)"
   else
     echo "apply: REFUSING output style '$name' — the copy here differs and this machine did not install it; it is hand-authored prose, not a cache" >&2
@@ -486,10 +510,11 @@ if [ -n "$plugin_dir" ] && [ -f "$manifest" ] && [ -d "$styles_dst" ]; then
       # that was undone in the store, this copy is the only one. Keep it when they differ.
       kept=""
       if ! cmp -s "$dst" "$plugin_dir/$name"; then
-        cp "$dst" "$dst.bak.$(date +%Y%m%d%H%M%S)" || { echo "apply: could not back up $dst; left in place" >&2; continue; }
+        back_up "$dst" || { could_not "back up $dst"; continue; }
         kept=" (its text differed; backup alongside)"
       fi
-      rm -f "$dst" && mc_forget "$name"
+      rm -f "$dst" || { could_not "remove $dst"; continue; }
+      mc_forget "$name"
       echo "apply: removed $dst — the $MC_STYLES_PLUGIN plugin ships it as '$new_name'$kept"
     fi
     echo "apply:   a setting of \"outputStyle\": \"${old_name:-${name%.md}}\" must become \"$new_name\""
@@ -521,5 +546,7 @@ fi
 # Exit 3 = applied what it could, and refused at least one thing a shared store asked for. A
 # refusal that exits 0 is indistinguishable from a clean apply, which is the fail-open shape
 # this script's own header warns about; making the two events distinguishable costs nothing.
+# Exit 4 = something could not be backed up, written, or removed. A refusal comes first.
 [ "$refused" -eq 1 ] && exit 3
+[ "$failed" -eq 1 ] && exit 4
 exit 0

@@ -475,9 +475,10 @@ sum="$(cksum < "$DST/Promoted.md" | tr -d ' ')"   # as lib.sh mc_sum
 printf '%s Promoted.md\n' "$sum" >> "$MAN"
 mkdir -p "$T/nocp"; printf '#!/bin/sh\necho "cp: disk says no" >&2\nexit 1\n' > "$T/nocp/cp"; chmod +x "$T/nocp/cp"   # every backup fails
 PATH="$T/nocp:$PATH" run --styles-only
+[ "$rc" -eq 4 ]; ck $? "takeover: a failed backup exits 4"
 cmp -s "$DST/Promoted.md" "$T/promoted.orig"; ck $? "takeover: not removed when the backup fails"
 saout="$(PATH="$T/nocp:$PATH" bash "$SA" 2>&1)"
-printf '%s' "$saout" | sed -n 1p | grep -q 'styles: backup FAILED'; ck $? "session-apply: a failed backup is in the banner"
+printf '%s' "$saout" | sed -n 1p | grep -q 'styles: NOT UPDATED'; ck $? "session-apply: a failed backup is in the banner"
 printf '%s' "$saout" | grep -q 'could not back up .*Promoted.md'; ck $? "session-apply: and the note names the style"
 printf '%s' "$saout" | grep -q '1 in all' && printf '%s' "$saout" | grep -q '^cp: disk says no'; ck $? "session-apply: with the count and the real error"
 run --check --styles-only
@@ -490,7 +491,7 @@ printf '%s' "$out" | grep -q 'backup alongside'; ck $? "takeover: and says so"
 rm -f "$DST"/Promoted.md.bak.*; cp "$T/promoted.orig" "$DST/Promoted.md"; printf '%s Promoted.md\n' "$sum" >> "$MAN"
 sa
 printf '%s' "$saout" | grep -q 'may be the only copy' && printf '%s' "$saout" | grep -q "^$DST/Promoted.md$"; ck $? "session-apply: says that a removed style's text was kept"
-! printf '%s' "$saout" | grep -q 'backup FAILED'; ck $? "session-apply: and does not call that a failure"
+! printf '%s' "$saout" | grep -q 'NOT UPDATED'; ck $? "session-apply: and does not call that a failure"
 cp "$SK/Promoted.md" "$DST/Promoted.md"; printf '%s Promoted.md\n' "$(cksum < "$DST/Promoted.md" | tr -d ' ')" >> "$MAN"
 sa
 [ ! -e "$DST/Promoted.md" ] && ! printf '%s' "$saout" | grep -q 'only copy'; ck $? "session-apply: silent about backups when the plugin has the same text"
@@ -498,6 +499,43 @@ rm -f "$SK/Promoted.md" "$DST"/Promoted.md.bak.*
 cp "$T/settings.pre-craft" "$CLAUDE_CONFIG_DIR/settings.json"
 rm -f "$SK/Taken.md" "$SK/Edited.md" "$SK/Newer.md" "$DST/Edited.md"
 
+# --- 24. an overwrite that fails is reported as not done -------------------------------------
+# A fake mv that fails for the file itself and still lets the manifest be written; a fake cp
+# that fails every backup; and a fixed clock, so that two backups fall in the same second.
+mkdir -p "$T/nomv" "$T/clock"
+printf '#!/bin/sh\nfor a; do l="$a"; done\ncase "$l" in *.md|*settings.json) echo "mv: disk says no" >&2; exit 1 ;; esac\nexec /bin/mv "$@"\n' > "$T/nomv/mv"
+printf '#!/bin/sh\necho 20260101000000\n' > "$T/clock/date"; chmod +x "$T/nomv/mv" "$T/clock/date"
+style Writes 'First.'; PATH="$T/nomv:$PATH" run --styles-only
+[ "$rc" -eq 4 ] && [ ! -e "$DST/Writes.md" ]; ck $? "write fails: a new style is not left half there, and exits 4"
+! printf '%s' "$out" | grep -q 'apply: installed'; ck $? "write fails: and is not called installed"
+run --styles-only; [ -f "$DST/Writes.md" ]; ck $? "write fails: the next run installs it"
+cp "$DST/Writes.md" "$T/writes.orig"; style Writes 'Second.'
+saout="$(PATH="$T/nomv:$PATH" bash "$SA" 2>&1)"
+cmp -s "$DST/Writes.md" "$T/writes.orig"; ck $? "write fails: an update leaves the old text whole"
+printf '%s' "$saout" | sed -n 1p | grep -q 'styles: NOT UPDATED' && ! printf '%s' "$saout" | grep -qE 'Writes.md (installed|updated)|apply FAILED'; ck $? "write fails: session start says so, once, and claims no update"
+printf '%s' "$saout" | grep -q '^mv: disk says no'; ck $? "write fails: with the real error"
+! ls "$DST"/*.tmp.* >/dev/null 2>&1; ck $? "write fails: no temporary file is left"
+run --styles-only; grep -q 'Second' "$DST/Writes.md"; ck $? "write fails: the next run updates it, not refused as a local edit"
+rm -f "$DST"/Writes.md.bak.*
+printf 'mine 1\n' > "$DST/Writes.md"; PATH="$T/clock:$PATH" run --styles-only --force
+printf 'mine 2\n' > "$DST/Writes.md"; PATH="$T/clock:$PATH" run --styles-only --force
+[ "$(cat "$DST"/Writes.md.bak.20260101000000* | sort | tr '\n' ' ')" = "mine 1 mine 2 " ]; ck $? "backups: two in one second are both kept"
+rm -f "$MACHINE_CONFIG_REPO/shared/output-styles/Writes.md" "$DST"/Writes.md*
+
+ST="$CLAUDE_CONFIG_DIR/settings.json"
+printf '{"model":"opus","theme":"failing"}\n' > "$MACHINE_CONFIG_REPO/shared/settings.shared.json"
+chmod 600 "$ST"; cp "$ST" "$T/st.orig"
+PATH="$T/nocp:$PATH" run --settings-only
+[ "$rc" -eq 4 ] && cmp -s "$ST" "$T/st.orig"; ck $? "settings: not touched when the backup fails, and exits 4"
+printf '%s' "$out" | grep -q 'could not back up' && ! printf '%s' "$out" | grep -q 'merged shared'; ck $? "settings: and says so instead of claiming a merge"
+PATH="$T/nomv:$PATH" run --settings-only
+[ "$rc" -eq 4 ] && cmp -s "$ST" "$T/st.orig"; ck $? "settings: still whole when the write fails"
+run --settings-only
+[ "$rc" -eq 0 ] && grep -q failing "$ST"; ck $? "settings: CONTROL, the same change applies when nothing fails"
+[ "$(ls -l "$ST" | cut -c1-10)" = "-rw-------" ]; ck $? "settings: keeps its mode"
+mv "$ST" "$T/st.real"; ln -s "$T/st.real" "$ST"
+printf '{"model":"opus","theme":"linked"}\n' > "$MACHINE_CONFIG_REPO/shared/settings.shared.json"; run --settings-only
+[ -L "$ST" ] && grep -q linked "$T/st.real"; ck $? "settings: a symlink is written through, not replaced"
 
 rm -rf "$T"
 [ "$fail" -eq 0 ] && echo "shared-output-styles: OK" || { echo "shared-output-styles: FAILURES above"; exit 1; }
