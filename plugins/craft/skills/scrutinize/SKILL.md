@@ -28,7 +28,7 @@ If something that matters is unstated, **ask, or state the assumption.** Never r
 1. **Assume there are flaws.** Read as a careful reviewer, an attacker, an unlucky user, the person on call at 3 a.m., and whoever inherits this in a year.
 2. **Go through every lens in section 3,** and report only what turns something up. Do not let the review shrink into a security pass.
 3. **Write a scenario for each candidate:** a named actor, input, state, or timing that leads to a bad result, or a likely change that becomes too costly. **No scenario, no finding.** For a broken convention, the scenario is the harm the convention prevents, not "it isn't idiomatic".
-4. **Test each finding** (section 4), rank it by severity and likelihood, and attach the smallest fix that works.
+4. **Test each finding** (section 4), rank it by severity and likelihood (and, for a decision that hurts later, by what it will cost then), and attach the smallest fix that works.
 
 **Depth.** The default is one thorough pass over all lenses. For a quick check, use correctness, design, conventions, and security. For a large target, offer one subagent per lens or service, then merge and remove duplicates; it costs more, so let the user choose.
 
@@ -79,4 +79,4 @@ A long list of equal-weight nits is a failed review. Put severity first, and giv
 Skip this section unless `$WIKI_PATH` points at a wiki-engine vault, one with an `index.md`.
 
 - **Before:** load earlier lessons about the target through `wiki-context`.
-- **After:** offer to save confirmed findings that generalize as `lesson` notes. Ask before writing, record the lesson and not the sensitive detail, never write a secret, and never do this from a hook.
+- **After:** offer to save confirmed findings that generalize as `lesson` notes. Ask before writing, record the lesson and not the sensitive detail, never write a secret, keep to the vault's declared boundary, and never do this from a hook.

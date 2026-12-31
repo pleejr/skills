@@ -11,7 +11,7 @@ The project's own tool decides what "sorted" means. A hand sort that disagrees w
 
 ## 1. Find and run the sorter
 
-A tool named in a pre-commit config or a CI lint step wins. Otherwise check the repository root:
+A tool named in a pre-commit config or a CI lint step wins. Otherwise check the repository root in the order given here, and use the first match only, since two sorters undo each other:
 
 | Language | Look for | Run |
 |---|---|---|

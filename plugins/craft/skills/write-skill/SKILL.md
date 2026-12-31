@@ -89,7 +89,7 @@ python3 scripts/trigger_eval.py --skill <plugin>:<name> --eval-set references/tr
 python3 scripts/trigger_eval.py --skill <plugin>:<name> --mid-task-set references/trigger-eval-sets/<name>-midtask.json --runs 1 --workers 4 --timeout 240
 ```
 
-1. **State the cost first.** Each query starts a billed `claude -p`: 16 queries at 2 runs is about 34 of them.
+1. **State the cost first.** Each query starts a billed `claude -p`: 16 queries at 2 runs is about 34 of them for each description scored.
 2. **Read the last score** in `references/trigger-eval-results/`. If there is no eval set, write one: about six prompts that should trigger and six near misses that should not.
 3. **Score the installed text, then the new one** with `--description "$(sed -n '/^description: /{s///p;q;}' <new SKILL.md>)"`, which keeps its quotes and backticks intact. Ship the new description only if it scores at least as well.
 4. **Trust no run without `instrument: OK`.** The script refuses to score when its control prompt does not trigger.

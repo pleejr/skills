@@ -11,6 +11,7 @@ Understanding is what someone can predict and rebuild without help, not what the
 
 Three rules decide whether this helps or harms:
 
+- **Every answer to the user's questions has a source too,** during a lesson as well. Without one, say that it is not verified.
 - **Every grade cites evidence.** A grade from memory can mark a right answer wrong, and the user will believe it. What cannot be sourced is not graded.
 - **Lessons are offered, never given by default.** The drill is worth most without them, and nothing at all to someone who never met the material.
 - **Corrections cost points.** Otherwise the score measures exposure and not understanding.
@@ -34,7 +35,7 @@ For each sub-area, write down privately what a 5 looks like on all four dimensio
 3. The repository or the live system, with read-only commands. Prefer a value read now over a recorded one.
 4. The web, for standards, provider behaviour, and documented defaults.
 
-**Drop any point without a source.** Do not ask, score, teach, or hint at it. Name the dropped points in the closing report, so a perfect score never claims more than it covered. Do not show the rubric itself.
+**Drop any point without a source.** Do not ask, score, teach, or hint at it. Name the dropped points before the lesson on that sub-area, and again in the closing report, so a perfect score never claims more than it covered. Do not show the rubric itself.
 
 ## 3. Offer the lessons
 

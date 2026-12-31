@@ -81,7 +81,7 @@ It lists series missing the Oxford comma, then commas before a conjunction that 
 **Then read by eye what the scan misses.** Nothing else checks an artifact's commas.
 - Lists that wrap across source lines, quoted items, text in backticks, items with "e.g.", a plural possessive, or a literal `<` or `>`, and lists around a tag with a `title`, `alt`, `aria-label`, or `content` attribute.
 - Script text after a comparison such as `a<b`.
-- A comma before "as", "for", "where", "after", "before", "even though", or "as long as".
+- A comma before "as", "for", "where", "after", "before", "even though", "as long as", or any other such word the scan does not name.
 - Every ", and", ", or", ", nor", ", and/or", and ", &" in a sentence that already holds a comma.
 
 ## 5. Publish and hand over

@@ -115,7 +115,7 @@ A `claude -p` started once by a person or by cron is fine under rules 2 to 4. Ho
 
 ## 8. Edit outside a repository that saves itself
 
-If a scheduled job commits and pushes the repository that holds the hooks, saving a file publishes it, half-written or not. A clean `git status` there means the edit is already on `main`; `git log -1 --stat` shows the truth. Write and test the hook in a scratch directory, then copy the finished file in once.
+If a scheduled job commits and pushes the repository that holds the hooks, saving a file publishes it, half-written or not. A clean `git status` there means the edit is already on `main`; `git log -1 --stat` shows the truth. Write and test the hook in a scratch directory, then copy the finished file in once. Correct a mistake with a new commit and never by amending, since the first one is already pushed.
 
 ## 9. Check
 

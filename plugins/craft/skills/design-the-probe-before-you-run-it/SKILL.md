@@ -62,7 +62,7 @@ Give these in order:
 1. The question, at the layer it was asked.
 2. The check, as a command that can be run.
 3. The control, and what it returned.
-4. What a pass rules out.
+4. What a pass rules out, and what it does not.
 5. What the check cannot tell apart, stated as a gap.
 
 Once the command has run, this skill is finished. Use `audit-the-instrument` on the result.
