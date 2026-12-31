@@ -472,8 +472,8 @@ def discard(folder):
 def contents(folder):
     """Every file below the folder, to tell later whether something changed one. Compiled Python is not counted."""
     found = {}
-    for root, _, files in os.walk(folder):
-        for name in files:
+    for root, folders, files in os.walk(folder):
+        for name in files + [f for f in folders if os.path.islink(os.path.join(root, f))]:
             path = pathlib.Path(root, name)
             if "__pycache__" not in path.parts:
                 found[str(path.relative_to(folder))] = (os.readlink(path) if path.is_symlink() else
@@ -549,39 +549,50 @@ def main():
     made_with = {}   # the candidate's files as they were installed
 
     def put_back():
+        """Undo the swap. False when the installed skill had not been moved yet."""
+        if not swapping or os.path.lexists(hold / "candidate") and not os.path.lexists(original):
+            return False
         if staged != live and os.path.lexists(live) and (os.path.lexists(original) or not same()):
             os.rename(live, hold / "stray")  # something made a new folder at the old name
         if os.path.lexists(original):
             if os.path.lexists(staged):
                 os.rename(staged, hold / "used")
             os.rename(original, live)
-        elif swapping and not same():
+        elif not same():
             # The original is gone. The candidate differs from it in SKILL.md only.
             if staged != live and os.path.lexists(staged):
                 os.rename(staged, live)
             live.mkdir(exist_ok=True)
             if os.path.lexists(live / "SKILL.md"):
-                (hold / "used").mkdir(exist_ok=True)
-                os.rename(live / "SKILL.md", hold / "used" / "SKILL.md")
+                (hold / "edited").mkdir(exist_ok=True)
+                os.rename(live / "SKILL.md", hold / "edited" / "SKILL.md")
             (live / "SKILL.md").write_bytes(raw)
             print(f"trigger_eval: the installed skill had been removed; made {live} again from the "
                   "candidate's files", file=sys.stderr)
+        elif staged != live and os.path.lexists(staged):
+            os.rename(staged, hold / "used")  # someone else had put the original back
+        return True
 
     def same():
         return (live / "SKILL.md").is_file() and (live / "SKILL.md").read_bytes() == raw
 
     def kept():
         """What the run must not delete, read from the disk, since a signal can start the cleanup again."""
-        notes, used = [], hold / "used"
+        notes, used, edited = [], hold / "used", hold / "edited"
         if os.path.lexists(hold / "stray"):
             notes.append(f"a folder that appeared at {live} during the run is now {hold / 'stray'}")
         try:
-            # When the original was lost, only SKILL.md is here. The other files are back in place.
-            changed = os.path.lexists(used) and any(made_with.get(k) != v for k, v in contents(used).items())
+            changed = [used] if os.path.lexists(used) and contents(used) != made_with else []
         except OSError:
-            changed = True
-        if changed:
-            notes.append(f"files of the skill were changed during the run; the changed copy is {used}")
+            changed = [used]
+        try:
+            # The original was lost, and all files but SKILL.md are back in place.
+            if os.path.lexists(edited) and contents(edited)["SKILL.md"] != made_with["SKILL.md"]:
+                changed.append(edited)
+        except (OSError, KeyError):
+            changed.append(edited)
+        for copy in changed:
+            notes.append(f"files of the skill were changed during the run; the changed copy is {copy}")
         return notes
 
     def cleanup():
@@ -589,14 +600,16 @@ def main():
         trouble = ""
         if hold:
             try:
-                put_back()
-                trouble = "" if same() else "its SKILL.md is not the old one"
+                trouble = "its SKILL.md is not the old one" if put_back() and not same() else ""
             except OSError as e:
                 trouble = str(e)
             notes = kept()  # only now: a file that cannot be read must not stop the restore
             if trouble:
                 print(f"trigger_eval: RESTORE FAILED for {live}: {trouble}. Look in {hold}", file=sys.stderr)
             elif not notes:
+                for done in (hold / "used", hold / "edited"):
+                    if os.path.lexists(done):  # half deleted, it would read as changed after a signal
+                        os.rename(done, hold / f"{done.name}-done")
                 discard(hold)
             for note in notes:
                 print(f"trigger_eval: {note}", file=sys.stderr)

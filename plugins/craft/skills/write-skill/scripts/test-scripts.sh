@@ -155,7 +155,29 @@ DURING='echo mine > skills/demo-skill/added'; out="$(env PATH="$T/bin:$PATH" CLA
   --skill demo-skill --eval-set "$T/set.json" --runs 1 --description TWICE 2>&1 >/dev/null)"; code=$?; DURING=""
 [ "$code" = 143 ] && cmp -s "$SKILL" "$T/original" && [ "$(cat "$T"/cfg/.trigger-eval-*/used/added)" = mine ] && ok "a signal during the cleanup loses no edit" || bad "a signal in the cleanup lost the edit ($code): $out"; rm -rf "$T"/cfg/.trigger-eval-*
 DURING='rm -rf .trigger-eval-*/original; echo mine >> skills/demo-skill/SKILL.md'; out="$(ev --description GONE 2>&1 >/dev/null)"; DURING=""
-cmp -s "$SKILL" "$T/original" && grep -q mine "$T"/cfg/.trigger-eval-*/used/SKILL.md && ok "an edit to SKILL.md is kept also when the original is gone" || bad "the edit was overwritten: $out"; rm -rf "$T"/cfg/.trigger-eval-*
+cmp -s "$SKILL" "$T/original" && grep -q mine "$T"/cfg/.trigger-eval-*/edited/SKILL.md && ok "an edit to SKILL.md is kept also when the original is gone" || bad "the edit was overwritten: $out"; rm -rf "$T"/cfg/.trigger-eval-*
+mkdir "$T/cfg/skills/demo-skill/refs"; echo x > "$T/cfg/skills/demo-skill/refs/old.md"
+for edit in 'rm skills/demo-skill/refs/old.md' 'ln -s /tmp skills/demo-skill/link'; do
+  DURING="$edit"; out="$(ev --description LESS 2>&1 >/dev/null)"; DURING=""
+  case "$out" in *"were changed during the run"*) true;; *) false;; esac && [ -e "$T/cfg/skills/demo-skill/refs/old.md" ] && [ -d "$(ls -d "$T"/cfg/.trigger-eval-*)/used" ] \
+    && ok "a run notices: ${edit%% *} of a file or a link to a folder" || bad "an edit was dropped (${edit%% *}): $out"; rm -rf "$T"/cfg/.trigger-eval-*
+done; rm -r "$T/cfg/skills/demo-skill/refs"
+DURING='mv .trigger-eval-*/original skills/demo-skill'; ROUTED=new-demo; out="$(ev --as-name new-demo 2>&1 >/dev/null)"; code=$?; DURING=""; ROUTED=demo-skill
+[ "$code" = 0 ] && cmp -s "$SKILL" "$T/original" && [ ! -e "$T/cfg/skills/new-demo" ] && [ -z "$(ls -d "$T"/cfg/.trigger-eval-* 2>/dev/null)" ] \
+  && ok "a candidate goes also when someone else put the original back" || bad "the candidate stayed installed ($code): $out"; rm -rf "$T"/cfg/.trigger-eval-* "$T/cfg/skills/new-demo"
+cat > "$T/early.py" <<'P'
+import pathlib, sys
+sys.path.insert(0, sys.argv.pop(1)); sys.dont_write_bytecode = True
+import trigger_eval as t
+def copytree(source, *_, **__):
+    skill = pathlib.Path(source, "SKILL.md"); skill.write_text(skill.read_text() + "mine")
+    raise OSError("disk full")
+t.shutil.copytree = copytree
+t.main()
+P
+env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED=demo-skill python3 "$T/early.py" "$HERE" \
+  --skill demo-skill --eval-set "$T/set.json" --runs 1 --as-name new-demo >/dev/null 2>&1
+grep -q mine "$SKILL" && ok "a skill that was not swapped yet is left alone" || { bad "a skill was moved before the swap"; mkdir -p "$T/cfg/skills/demo-skill"; }; cp "$T/original" "$SKILL"; rm -rf "$T"/cfg/.trigger-eval-*
 DURING='cp -R .trigger-eval-*/original skills/demo-skill'; ROUTED=new-demo; out="$(ev --as-name new-demo 2>&1 >/dev/null)"; code=$?; DURING=""; ROUTED=demo-skill
 [ "$code" = 0 ] && cmp -s "$SKILL" "$T/original" && [ -d "$(ls -d "$T"/cfg/.trigger-eval-*)/stray" ] && [ ! -e "$T/cfg/skills/new-demo" ] \
   && ok "neither does the same skill put back there" || bad "a copy at the old name blocked the restore ($code): $out"; rm -rf "$T"/cfg/.trigger-eval-*
