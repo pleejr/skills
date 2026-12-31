@@ -1,79 +1,62 @@
 ---
 name: map-blast-radius
-description: This skill should be used before changing something other things consume — a Terraform module, a shared GitHub Actions workflow, an upstream data producer — to enumerate the live consumers FIRST, while the change is still being designed. Sweeps the resource type the module CREATES rather than its source string (a copier reads as `defines>0 && calls==0`), counts root-module instantiations per environment rather than `module` blocks in source, asks what the new feature's ABSENCE renders as, and checks whether the consumers' pins float. Produces a consumer inventory with per-environment counts plus an explicit list of what the sweep could not see. Triggers: "who uses this module", "what will this break", "is this change backwards compatible", "it's additive so it's a no-op right", "before I release this module version", "who consumes this workflow", "how many call sites are there", "what is the blast radius of this change", "is it safe to add this field", "what reads this table", "can I pause this job", "will this reach prod". Distinct from `read-the-plan-before-the-apply`, which gates ONE workspace's plan after the change already exists — this runs before the change is written, across consumers. NOT for scoping a permission grant (`scope-a-grant-from-observed-use`), and NOT for confirming a released change went live (`verify-the-change-is-in-effect`).
-version: 1.1.0
-summary: Enumerate the live consumers of a shared thing before changing it — sweep the resource type rather than the module source, count root-module instantiations per environment, ask what the feature's absence renders as, and check whether the pin floats.
+description: This skill should be used before changing something that other things consume — a Terraform module, a shared GitHub Actions workflow, a job whose tables others read — to list the live consumers FIRST, while the change is still being designed. Searches for the resource type the module CREATES and not only its source address, so copies are found too; counts what root modules really instantiate in each environment; asks what an unused new feature renders as; and checks whether consumers' version pins float. Produces a consumer inventory per environment, and a list of what the search could not see. Triggers: "who uses this module", "what will this break", "is this change backwards compatible", "it's additive so it's a no-op right", "before I release this module version", "who consumes this workflow", "how many call sites are there", "what is the blast radius of this change", "is it safe to add this field", "what reads this table", "can I pause this job", "will this reach prod". Distinct from `read-the-plan-before-the-apply` (gates ONE plan, after the change exists; this runs before it is written, across consumers). NOT for scoping a permission grant (`scope-a-grant-from-observed-use`), and NOT for confirming that a released change is live (`verify-the-change-is-in-effect`).
+version: 2.0.0
+summary: List the live consumers of a shared thing before changing it — search for what it creates and not only its address, count real instantiations per environment, ask what an unused feature renders as, and check whether the pins float.
 ---
 
-# map-blast-radius
+# Map the consumers before the change
 
-Establish who consumes a shared thing **before** writing the change to it. The subject varies — a Terraform module, a wrapper over one, a reusable workflow consumed `@main`, an Airflow DAG whose tables other DAGs read — and the procedure does not.
+The failure here is a correct change whose reach nobody measured. One module release narrowed permissions on 20 services when its ticket named six. One check merged to a shared workflow reached 38 repositories at once, and was reverted within the hour.
 
-The failure this prevents is not a bad change. It is a correct change whose reach was never measured: a module release that narrowed IAM on **20 services across nine wrappers and eleven call sites** when the ticket described six, surfacing as unexplained destroys in two other sessions' plans; a CI gate merged to a shared workflow's `@main` where **38 consumer repos** pick it up, reverted within the hour. Both were authored carefully. Neither had an inventory.
+**Make the inventory before the diff.** Afterwards, every question about scope gets answered from what was written, not from what consumes it.
 
-The inventory has to exist before the diff, because after the diff every question about scope is answered by looking at what was written rather than at what consumes it.
+The commands below use `git grep` on `origin/main`, with `$d` as the path to a clone. The longer ones are in `references/pins-and-probes.md`.
 
 ## 1. Name the shared thing, and what it creates
 
-Write down two things:
+Write down both:
 
-- The **address consumers use** — `s3::https://<bucket>.s3.<region>.amazonaws.com/<module>/<version>.tar.gz`, `<org>/workflows-terraform-ci/.github/workflows/terraform.yml@main`, `<schema>.<table>`.
-- The **resource type or artifact it produces** — `aws_ecs_service`, `aws_iam_role_policy`, the Redshift tables the job loads.
+- **The address consumers use:** a module source, `<org>/<repo>/.github/workflows/<file>.yml@main`, or `<schema>.<table>`.
+- **What it creates:** the resource type or artifact, such as `aws_ecs_service`, or the tables a job loads. This finds consumers that the address cannot.
 
-The second is the one that finds consumers the first cannot see.
+## 2. Search for what it creates, not only its address
 
-## 2. Sweep the resource type, not the source string
-
-A grep for the module source finds every repo that **calls** it and none that **copied** it. A copier is invisible twice — absent from the consumer inventory *and* absent from the list of sites still missing the fix — so it reads as compliant.
+A search for the module's address finds everyone who calls it and nobody who **copied** it. A copy is then missing from the inventory and from the list of places that still need the fix, so it looks compliant.
 
 ```bash
-# what actually defines the resource (finds callers AND copiers)
+# defines the resource: callers' modules AND copies
 git -C "${d:?path to a clone}" grep -l -E 'resource "aws_ecs_(service|task_definition)"' origin/main -- '*.tf' '*.tofu'
-# what calls the module (callers only)
-git -C "${d:?path to a clone}" grep -n -E 'source *= *".*[/-]ecs-service(\.git)?[/?"]' origin/main -- '*.tf' '*.tofu'
+# calls the module
+git -C "${d:?path to a clone}" grep -n -E 'source *= *".*[/-]<module>(\.git)?[/?"]' origin/main -- '*.tf' '*.tofu'
 ```
 
-Try the `calls` pattern on one known caller first; a name joined to its version (`ecs-service-4.2.1.zip`) needs its own pattern. `defines>0 && calls==0` is the finding, **read per file, not per repository**: one caller elsewhere in the repo hides a copier. A hit on a submodule (`//modules/<name>`) calls that submodule, not the module itself. On 2026-08-24 that sweep, run only in its `calls` form, missed `terraform-aws-module-scraper`, `infra-aws-tf-ww-qa/service_core_qa.tf` and `infra-aws-tf-ww-prod/aws_ecs.tf`.
+- **A file that defines the resource and never calls the module is the finding.** Read this file by file, since one caller elsewhere in the repository hides a copy.
+- **Try the second pattern on a known caller first.** A name joined to its version (`<module>-4.2.1.zip`) needs its own pattern. A hit on `//modules/<name>` calls that submodule and not the module.
+- **Read `origin/main` after a fetch, never the working tree.** When consumers' pins float (section 5), search the remote branches too, because the release reaches them as well.
+- **Remove duplicate clones before counting.** Compare `git remote get-url origin` for each directory.
+- **Record how each site is shaped, not only that it exists.** The same six actions can sit in a policy with a different purpose, where the same fix would break something.
 
-Two rules that keep the population honest:
+## 3. Count what is really instantiated
 
-- **Read from `origin/main`, never the working tree.** Local clones are stale, and a release reaches every open branch, not just the default one. Sweep remote branch refs when the change ships through a floating pin (§5).
-- **Dedupe by remote before counting.** A second clone of one repo double-counts and invents a repo — `tf-mod-tailscale-via-dst` is a clone of `terraform-aws-module-tailscale-server`, and it turned a correct 154-across-22 into a wrong 161-across-23. Check `git remote get-url origin` per directory.
+A `module` block inside a wrapper that nothing calls is **zero** live uses. Follow two hops: who references the shared module, then who calls that wrapper, and from which environment. Use the second command above for both, first with the module's name and then with the wrapper's.
 
-Same exposure is not the same prescription. `infra-aws-tf-ww-prod/aws_ecs.tf` carried the same six wildcard log actions as the module, but as an imported RDS-oriented policy whose consumers are not ECS task roles; narrowing it would have broken an RDS log export. List each site's own shape, not just its presence.
+**Report each environment separately.** "Called in QA and not in prod" decides whether a fix reaches production, so it belongs in the row.
 
-## 3. Count root-module instantiations, not `module` blocks
+At the second hop, also check:
 
-A `module` block inside a wrapper that nothing instantiates is **zero live call sites**. Counting references in source produced "14 call sites across 12 module repos" where the live count was nine: five `terraform-aws-module-core` services were reachable from exactly one file, `infra-aws-tf-ww-qa/service_core_qa1.tf`, and nothing in prod calls `core/aws` at all — those services are hand-written there. The row promised a module fix would reach prod services it could never reach.
+- **Guards:** a `precondition`, `validation`, or `lifecycle` block exists only in the module that holds it.
+- **Inputs:** a consumer can set a variable only if the wrapper passes it on. One that is not passed on raises no error and shows in no plan. Look for it in the wrapper's `variables.tf` on `origin/main`.
 
-Two hops:
+## 4. Ask what an unused feature renders as
 
-```bash
-# hop 1 — who references the shared module
-git -C "${d:?path to a clone}" grep -l -E 'source *= *".*[/-]<shared-module>(\.git)?[/?"]' origin/main -- '*.tf' '*.tofu'
-# hop 2 — is that wrapper itself invoked, and from where
-git -C "${d:?path to a clone}" grep -n -E 'source *= *".*[/-]<wrapper-module>(\.git)?[/?"]' origin/main -- '*.tf' '*.tofu'
-```
-
-Report **per environment**. Where a wrapper is invoked in qa and not in prod, that belongs in the row, not in a footnote — it is the difference between a fix that reaches production and one that does not.
-
-While at hop 2, check the surfaces differ: a `precondition`, `validation` or `lifecycle` guard exists only in the module where it was written, and a base variable is reachable from a consumer only if the wrapper forwards it. A never-forwarded input is silence, not an error, and no plan shows it.
-
-```bash
-git -C terraform-aws-module-<wrapper> show origin/main:variables.tf | grep -c '<var>'
-```
-
-## 4. Ask what the feature's ABSENCE renders as
-
-An additive input is a no-op for existing consumers **only when its absence renders as absence**. The obvious implementation sets the new key unconditionally and lets it be empty:
+**An added input changes nothing only if leaving it out renders as nothing.** Setting a key to an empty value is not the same:
 
 ```hcl
-main_container = {
-  mountPoints = local.efs_mount_points   # [] when no volumes
-}
+mountPoints = local.efs_mount_points   # [] when unused: still a change
 ```
 
-That reads as inert and is not. `container_definitions` is `jsonencode`d, so `"mountPoints":[]` is a different string from no key at all — a new task-definition revision, and a redeployment of every service on the module that asked for no volumes. Merge the key in instead, so it is absent when unused:
+`container_definitions` is one JSON string, so `"mountPoints":[]` differs from no key. Every service on the module gets a new task-definition revision and a redeploy. Merge the key in only when it is used:
 
 ```hcl
 main_container = merge(local.main_container_base, local.efs_enabled ? {
@@ -81,77 +64,55 @@ main_container = merge(local.main_container_base, local.efs_enabled ? {
 } : {})
 ```
 
-The trap is any attribute the provider compares as an **opaque serialized blob** rather than field by field: `jsonencode`d policy and container documents, `user_data`, templated config bodies. There an added empty key, a reordered map or a whitespace change all read as a real diff.
+This applies to anything the provider compares as one block of text: `jsonencode`d policies and container definitions, `user_data`, and templated config files.
 
-**Measure it, and the measurement needs the negative case.** Run `jsonencode(before) == jsonencode(after)` against the real expressions and report both rows — `true` with the feature off, **`false` with it on**. A comparison that answers "identical" to both is measuring nothing.
+**Measure both cases.** Run `jsonencode(before) == jsonencode(after)` on the real expressions. It must be `true` with the feature off and **`false` with it on**. If both say `true`, it is measuring nothing.
 
-The sibling shape is a new variable that splits two meanings one variable carried: every untouched reader of the old variable is now reading the wrong one, and nothing fails, because a stale reader still returns a valid number — no null, no type error, no plan-time failure, no diff entry. `ecs-service` v4.8.0 added `task_min_count` for the autoscaling floor while the `task_count` alarm in another file kept `threshold = var.task_desired_total_count`; a production service ran with a floor of 6 and an alarm firing below 3, blind to losing half its fleet, for twelve days. Before opening the PR, grep the whole module for the **old** variable and decide per hit which meaning it wanted.
+**When a new variable takes over part of an old one's meaning,** search the whole module for the **old** variable, and decide for each use which meaning it wanted. A missed one still returns a valid number, so nothing fails. One alarm kept reading the old count and stayed silent while a service could lose half its tasks.
 
-## 5. Check whether the pin floats
+## 5. Check whether the pins float
 
-A source URL that names one version (`.../<module>/v4.25.2.tar.gz`, `?ref=v4.25.2`) is an exact pin: nothing moves until a consumer edits it, so the release reaches no one by itself, and the inventory is the list of repos that need a bump. A registry `version` range, a branch ref, and a moving tag float.
+- **Exact pin** (`v4.25.2.tar.gz`, `?ref=v4.25.2`, a commit hash): nothing moves until the consumer edits it. The inventory is the list of repositories to bump.
+- **Floating pin** (a version range, a branch such as `@main`, a moving tag, no version at all): the release arrives in every consumer at its next run, with no commit, pull request, or notice there.
 
-A floating pin turns a release into a fleet-wide change that arrives with no commit, no PR and no notification in any consuming repo — at whatever moment each consumer next runs.
+Search for floating pins with the commands in `references/pins-and-probes.md`, and **follow them through wrappers**. A consumer often pins the wrapper exactly while the wrapper floats on the base module.
 
-```bash
-# registry module sources with their version line (provider and tool constraints are not module pins)
-git -C "${d:?path to a clone}" grep -n -A3 -E 'source *= *"([^"/]+/)?[^"/:]+/[^"/]+/[^"/]+(//[^"]*)?"' origin/main -- '*.tf' '*.tofu' ':!*versions.tf' | grep -E 'version *= *"[^"]*[~<>!]'
-# URL sources that name no version (a commit-hash ref also lists here, and is an exact pin)
-git -C "${d:?path to a clone}" grep -n -E 'source *= *"((git|s3|https?)[:@]|github\.com/)' origin/main -- '*.tf' '*.tofu' | grep -vE 'v?[0-9]+\.[0-9]+\.[0-9]+'
-```
+| Release | Exact pins | Range with an upper limit | Branch, bare `>=`, or no version |
+|---|---|---|---|
+| Minor | nothing until bumped | arrives everywhere at once, open branches included | arrives everywhere at once |
+| Major | nothing until bumped | does not arrive | arrives at the next init |
 
-Both outputs are a lower bound: they miss a registry source with no `version` line (which floats across majors), a `version` line above its `source`, other hosts and schemes, and any floating source with a version-like number elsewhere on its line, path and comments included, and the first still lists provider constraints kept outside `versions.tf`.
+To see what a range resolves to, run the probe in that reference instead of arguing about it.
 
-Enumerate consumers **by constraint shape**, transitively. Consumers frequently pin the wrapper exactly and float on the base — `~> 4.0`, `>= 4.5.2, < 5.0.0`, `>= 4.8.1, < 5.0.0` — and child versions resolve at `terraform init` on every run, so a base release moves resources in four workspaces with no diff anywhere. The same shape in CI is an action or workflow consumed `@main` or a tool resolving `latest`.
+## 6. When the shared thing is a data producer
 
-With exact pins, neither a minor nor a major arrives until a consumer bumps. For floating consumers, name both costs before choosing: a **major** cannot reach a range with an upper bound (`~> 2.0` will not cross to 3.0.0), so it stays inert there until the caller bumps, but a branch ref, a bare `>=`, or a registry source with no `version` takes it at the next init; a **minor** lands estate-wide at once, open branches included.
-
-For a registry source, settle "what will this constraint resolve to" with a probe rather than an argument:
+Pausing or changing a job moves the effect downstream, and the scheduler does not know about it. Search the deployed code for the tables the job writes, and list what reads them:
 
 ```bash
-p=$(mktemp -d) && cd "$p" && cat > main.tf <<'TF'
-module "probe" {
-  source  = "<REGISTRY-HOST>/<ORG>/<MODULE>/aws"
-  version = ">= 4.8.1, < 5.0.0"     # the constraint under test, copied verbatim
-}
-TF
-tofu get                             # or terraform get; modules only — no provider download, no backend init
-grep -r '<the attribute you changed>' .terraform/modules/probe/
+grep -rEn '(from|join)[[:space:]]+<schema>\.<table>' <deployed-code>/
 ```
 
-`tofu get` fetches and stops, so a config missing required variables still downloads the module. Read the resolved content directly; `modules.json` is not written when the run errors. One block per constraint shape answers the whole fleet.
+- **Compare schedules.** Readers left running on a paused job's tables do not fail; they act on old data, such as sending a message to the wrong audience.
+- **Ask how the job finds new data.** One that reads from a saved point catches up later. One that compares against its last snapshot permanently loses anything that appeared and disappeared during the pause.
 
-## 6. Non-Terraform consumers: the producer case
-
-Pausing or changing a producer moves the blast radius **downstream**, and the scheduler does not know the dependency. Grep the deployed bundle for the schemas and tables the producer writes, and list what reads them:
-
-```bash
-grep -rEn 'from|join[[:space:]]+<schema>\.<table>' <deployed-dag-bundle>/
-```
-
-Seven paused extract DAGs left `braze_tags_hourly_dag` (`30 * * * *`) and `braze_usernames_hourly_dag` (`05 * * * *`) unpaused and reading exactly the tables the paused jobs load — a wrong-audience customer send, not a failure, which is harder to notice and harder to explain. Cross-schedule matters as much as the dependency: two consumers at `:05` and `:30` fire inside any window longer than half an hour.
-
-Ask which producers are **diff-based** rather than watermark-based. A watermark producer widens its next window and loses nothing; a producer computing deltas against a snapshot of its previous load loses any event that appears and disappears inside the gap, permanently, and no later run recovers it.
-
-## 7. Report the inventory, and what it could not see
+## 7. Report
 
 ```
-Shared thing: <address consumers use> — creates <resource type / artifact>
-Consumers:    <site> — <calls | copies> — <environments> — <constraint shape>
-              ...
-Per env:      qa <n>, prod <n>   (root-module instantiations, from origin/main)
-Absence:      <what the disabled path renders as; both measurement rows>
+Shared thing: <address consumers use> — creates <resource type or artifact>
+Consumers:    <site> — <calls | copies> — <environments> — <pin shape>
+Per env:      qa <n>, prod <n>   (instantiated from root modules, origin/main)
+Absence:      <what the unused feature renders as; both measured results>
 Pin:          <exact | floating: which consumers, which shape>
-Not covered:  <populations the sweep did not reach>
+Not covered:  <what the search did not reach>
 ```
 
-The last line is not optional. Name the branches not swept, the repos not cloned, the environments where the wrapper is not invoked, the consumers reached only through a floating pin. An incidental count is a lower bound, not a measurement: three instances tripped over while doing something else became 154 across 22 repos when measured with a denominator.
+**Always fill in the last line:** branches not searched, repositories not cloned, consumers reached only through a floating pin. A count made in passing is a minimum. Three instances noticed by chance became 154 across 22 repositories once they were counted properly.
 
-## 8. What the inventory then decides
+## 8. What the inventory decides
 
-- **Zero live consumers** — the change is free; say so and move on.
-- **One live, validated consumer and a second arriving** — ship a copy rather than promoting to a shared module. The cost is not duplication, it is that promotion changes the resource address to `module.<name>.<type>.this`, which Terraform reads as destroy-plus-create of the thing that already works unless every address is covered by a `moved` block. Promote at a third consumer, or when the first is being touched anyway.
-- **Many consumers on floating pins** — the release *is* the deployment. Say so in the release notes, and drain the latent diff by applying the owning ticket's workspace first so sessions behind it re-plan clean.
-- **Consumers you could not enumerate** — that is a stop, not a caveat.
+- **No live consumers:** the change is free. Say so.
+- **One working consumer and a second arriving:** give the second a copy. Moving the resource into a shared module changes its address, which Terraform plans as destroy and create unless a `moved` block covers every one. Share it at the third consumer, or when the first is being changed anyway.
+- **Many consumers on floating pins:** the release **is** the deployment. Say so in the release notes, and apply the owning workspace first, so that later plans elsewhere are clean.
+- **Consumers that could not be listed:** stop. This is not a footnote.
 
-Then hand off: the inventory says what the change reaches, and `read-the-plan-before-the-apply` gates each workspace's plan once the change exists.
+Then `read-the-plan-before-the-apply` gates each workspace's plan once the change exists.
