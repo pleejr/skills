@@ -126,6 +126,8 @@ def lookup(name, src, state):
         st["upstream_name"] = up.strip()
         return None
     urls = remote_urls(src)
+    if src.get("source") == "damaged":
+        return "damaged entry in known_marketplaces.json"
     if not urls:
         return f"source type {src.get('source')!r} is not checked"
     mirror = os.path.join(DATA, "mirrors", safe(name) + ".git")
@@ -176,8 +178,8 @@ def show_json(repo, rev, path):
     """A JSON object from the repo at rev, or None when it is missing or is anything else."""
     out = git("-C", repo, "show", f"{rev}:{path}")
     try:
-        found = json.loads(out) if out else None
-    except ValueError:
+        found = json.loads(out.lstrip("\ufeff")) if out else None
+    except (ValueError, RecursionError):
         return None
     return found if isinstance(found, dict) else None
 
@@ -242,7 +244,7 @@ def main():
         src = entry.get("source") if isinstance(entry, dict) else None
         ok = isinstance(src, dict) and all(
             isinstance(src.get(k, ""), str) for k in ("source", "path", "repo", "url"))
-        return src if ok else {}
+        return src if ok else {"source": "damaged"}
 
     try:
         interval = int(os.environ.get("PLUGIN_UPDATES_INTERVAL", "86400"))
@@ -302,6 +304,9 @@ def main():
         if isinstance(psrc, str):
             path = (psrc[2:] if psrc.startswith("./") else psrc).strip("/")
             path = "" if path == "." else path  # "" is the repository root
+            # A path that names nothing never differs between two commits, so it would read current.
+            if path and (git("-C", repo, "cat-file", "-t", f"{latest}:{path}") or "").strip() != "tree":
+                raise Damaged(f"no folder {path} in the marketplace")
             ver = manifest_version(repo, latest, path) or version_of(entry, "the catalog")
             if ver:
                 new = None if str(ver) == inst else str(ver)
