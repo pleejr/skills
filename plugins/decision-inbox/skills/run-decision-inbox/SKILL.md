@@ -45,7 +45,8 @@ option with that number, `j` and `k` move, and Cmd+Enter or Ctrl+Enter sends.
 
 **Distill and Exit** close a session from its card. Distill runs `/wiki-engine:distill`, and shows only
 when the wiki-engine plugin is installed. Exit replaces it when the session's last message holds that
-skill's `SAFE TO CLOSE` verdict, and any later message brings Distill back. Exit runs `/exit`: the
+skill's `SAFE TO CLOSE` verdict, and any later message brings Distill back. Neither works while the
+card holds an unsent answer, which it would lose. Exit runs `/exit`: the
 conversation can still be resumed, and its terminal stays open at a shell prompt.
 
 ## When something is missing

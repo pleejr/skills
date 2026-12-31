@@ -47,9 +47,9 @@ textarea{display:block;width:100%;min-height:72px;font:inherit;color:inherit;bac
 <script>
 const GROUPS = {decision: 'Decisions', blocked: 'Prompts in a terminal', action: 'Steps for you', idle: 'Finished or idle'}
 // Exit takes the place of Distill once the session says that its distill is done.
-const CLOSING = {distill: {label: 'Distill', done: 'is distilling'}, exit: {label: 'Exit', done: 'has exited'}}
+const CLOSING = {distill: {label: 'Distill', doing: 'Starting distill', done: 'is distilling'}, exit: {label: 'Exit', doing: 'Exiting', done: 'has exited'}}
 const $ = s => document.querySelector(s)
-let cards = [], current = null, drafts = {}, drawn = '', busy = false, notice = null
+let cards = [], current = null, drafts = {}, drawn = '', busy = false, notice = null, refresh = () => {}
 
 const el = (tag, props = {}, ...kids) => {
   const node = Object.assign(document.createElement(tag), props)
@@ -140,7 +140,8 @@ function drawCard() {
   drawn = id
   main.replaceChildren()
   main.scrollTop = 0
-  if (!c) return
+  refresh = () => {}
+  if (!c) return void (cards.length && main.append(el('p', {className: 'dim'}, 'Pick a session from the list.')))
   const draft = drafts[current] ??= {pick: null, text: ''}
   const focus = el('button', {className: 'plain', onclick: () => post('focus', {session: c.session})}, 'Show its terminal')
   const card = el('article', {className: 'card'},
@@ -155,10 +156,14 @@ function drawCard() {
   const choices = [...c.options, ...c.standing], buttons = []
   const send = el('button', {className: 'send', onclick: submit}, 'Send to session')
   const step = CLOSING[c.closing], close = step && el('button', {className: 'plain close', onclick: () => deliver('close', {step: c.closing}, `${c.label} ${step.done}`)}, step.label)
-  const refresh = () => {
-    if (close) close.disabled = busy || !find()
+  refresh = () => {
+    const drafted = draft.pick !== null || !!draft.text.trim()
+    if (close) {  // Closing would lose the draft, so it waits until that is sent or cleared.
+      close.disabled = busy || !find() || drafted
+      close.title = drafted ? 'Send or clear your answer first' : ''
+    }
     buttons.forEach((b, i) => b.setAttribute('aria-pressed', draft.pick === i))
-    send.disabled = busy || !find() || (draft.pick === null && !draft.text.trim())
+    send.disabled = busy || !find() || !drafted
   }
   choices.forEach((o, i) => {
     const b = el('button', {className: 'opt', onclick: () => { draft.pick = draft.pick === i ? null : i; refresh() }},
@@ -177,7 +182,7 @@ function drawCard() {
 function retire() {
   if ($('#moved')) return
   $('main').prepend(el('p', {id: 'moved', className: 'alert', role: 'alert'}, 'This session moved on, so this card can no longer be answered. Pick a card from the list.'))
-  for (const b of document.querySelectorAll('.send, .close')) b.disabled = true
+  refresh()
 }
 function draw() { drawList(); drawCard() }
 function open(c) { current = key(c); notice = null; draw(); status() }
@@ -209,9 +214,9 @@ async function deliver(part, body, success) {
   const c = find(), sentFrom = current
   if (busy || !c) return
   busy = true
-  notice = null
+  notice = {text: part === 'answer' ? 'Sending' : CLOSING[body.step].doing}
   status()
-  for (const b of document.querySelectorAll('.send, .close')) b.disabled = true
+  refresh()
   const done = await post(part, {session: c.session, message: c.message, ...body})
   busy = false
   if (done) {
@@ -219,7 +224,8 @@ async function deliver(part, body, success) {
     if (done.arrived) {
       notice = {text: success}
       cards = cards.filter(x => key(x) !== sentFrom)
-      if (current === sentFrom) current = cards[0] ? key(cards[0]) : null
+      // After a close no card opens by itself, or a second click would close that session too.
+      if (current === sentFrom) current = part === 'close' ? '' : cards[0] ? key(cards[0]) : null
     } else {
       notice = {bad: true, text: `${part === 'answer' ? 'An answer' : CLOSING[body.step].label} to ${c.label} is not confirmed. Check its terminal.`}
       if (current === sentFrom) drawn = ''  // Draw it again, so a resend needs a new choice.
@@ -227,9 +233,7 @@ async function deliver(part, body, success) {
     }
     draw(); status()
   }
-  // Editing the box is what normally re-checks this button.
-  if ($('.close') && find()) $('.close').disabled = false
-  if ($('.send') && find()) $('.send').disabled = !(drafts[current]?.text.trim() || drafts[current]?.pick != null)
+  refresh()
 }
 async function poll() {
   try {
@@ -237,7 +241,7 @@ async function poll() {
     if (!reply.ok) throw new Error(data.error)
     if (!busy) {
       cards = data.cards
-      if (!current && cards[0]) current = key(cards[0])
+      if (current === null && cards[0]) current = key(cards[0])
       draw()
       status()
     }

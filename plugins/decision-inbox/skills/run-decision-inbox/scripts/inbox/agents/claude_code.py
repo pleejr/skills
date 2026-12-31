@@ -4,14 +4,15 @@ import os
 import re
 from pathlib import Path
 
+from ..cards import fences
 from ..model import DISTILL, EXIT, Message, Reader
 
 CHUNK = 512 * 1024
 # Recorded as "user", but written by the harness: slash commands, "!" commands and notices.
 HARNESS = re.compile(r"\s*<(?:command-|local-command-|bash-|task-notification|system-reminder)")
 COMMAND = re.compile(r"<command-name>(.*?)</command-name>(?:\s*<command-args>(.*?)</command-args>)?", re.S)
-# The verdict that ends wiki-engine's distill skill, on a line of its own.
-DISTILLED = re.compile(r"^[\s*>`-]*SAFE TO CLOSE\s*[—–-]", re.M)
+# The verdict that ends wiki-engine's distill skill. Quoted, listed, or fenced, it is about another session.
+DISTILLED = re.compile(r"^(?:\*\*)?SAFE TO CLOSE(?:\*\*)?\s*[—–:.,-]", re.M)
 NOT_DISTILLED = re.compile(r"^[\s*>`-]*NOT SAFE TO CLOSE\b", re.M)
 PASTED = re.compile(r"</?pasted_content[^>]*>")
 
@@ -85,7 +86,9 @@ class ClaudeCode(Reader):
         return False
 
     def closing_step(self, text):
-        if DISTILLED.search(text) and not NOT_DISTILLED.search(text):
+        quoted = fences(text)
+        if not NOT_DISTILLED.search(text) and any(
+                not any(a <= m.start() < b for a, b in quoted) for m in DISTILLED.finditer(text)):
             return EXIT, "/exit"
         try:
             installed = '"wiki-engine@' in self.plugins.read_text(encoding="utf-8")

@@ -260,9 +260,12 @@ class Answering(Case):
     def test_exit_replaces_distill_only_after_the_verdict(self):
         self.assertIsNone(self.board.cards()["cards"][0]["closing"])  # No wiki-engine, no Distill.
         self.assertEqual(self.distillable(), "distill")
-        for text in ("SAFE TO CLOSE — distilled 2 note(s).", "Done.\n\n**SAFE TO CLOSE — nothing outstanding.**"):
+        for text in ("SAFE TO CLOSE — distilled 2 note(s).", "Done.\n\n**SAFE TO CLOSE — nothing outstanding.**",
+                     "SAFE TO CLOSE: distilled 1 note.", "**SAFE TO CLOSE** — done."):
             self.assertEqual(self.distillable(text), "exit", text)
         for text in ("NOT SAFE TO CLOSE — 1 outstanding:", "It ends with `SAFE TO CLOSE` when done.",
+                     "It printed:\n```\nSAFE TO CLOSE — distilled 2\n```\nStill to do: push.",
+                     "> SAFE TO CLOSE — distilled 2\n\n3 PRs are open.", "- SAFE TO CLOSE - only after #12",
                      "SAFE TO CLOSE — was the old verdict.\nNOT SAFE TO CLOSE — 1 outstanding"):
             self.assertEqual(self.distillable(text), "distill", text)
 
@@ -289,6 +292,8 @@ class Answering(Case):
         self.host.on_send = lambda text: setattr(self.host, "sessions", lambda: [])
         self.assertTrue(self.board.close("p1", "m1", "exit"))
         self.assertEqual(self.host.sent[-1], ("p1", "/exit"))
+        del self.host.sessions  # The conversation is resumed in the same place.
+        self.assertEqual(self.board.cards()["cards"][0]["closing"], "exit")
 
     def test_blocked_card_offers_no_answer(self):
         self.host.state = BLOCKED
