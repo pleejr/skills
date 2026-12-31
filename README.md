@@ -56,8 +56,8 @@ Skills live under `plugins/<plugin>/skills/<name>/SKILL.md`, one plugin per fami
 
 | Skill | What it does |
 |-------|--------------|
-| [`restore`](plugins/machine-config/skills/restore/SKILL.md) | Rebuild a machine's Claude Code config from its snapshot — infer the source, rewrite marketplaces to remotes, print what only a human can do, then verify each wired component by asking it; also reads any converge back. |
-| [`snapshot`](plugins/machine-config/skills/snapshot/SKILL.md) | Keep a machine's Claude Code config recoverable — autosaves ~/.claude to a git repo at session end and shares boundary-free preferences (output styles included) across machines from two stores, one of which crosses the work/personal boundary; secret-scanned, never spawns claude. |
+| [`restore`](plugins/machine-config/skills/restore/SKILL.md) | Rebuild a machine's Claude Code config from its snapshot, list what only a person can do, then ask each wired component whether it works — and read a machine back after any other change to its wiring. |
+| [`snapshot`](plugins/machine-config/skills/snapshot/SKILL.md) | Keep a machine's Claude Code config recoverable — saved to a git repo at the end of each session, scanned for secrets, with preferences and output styles shared between machines. |
 
 ### plugin-updates
 

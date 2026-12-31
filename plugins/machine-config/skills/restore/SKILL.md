@@ -1,95 +1,68 @@
 ---
 name: restore
-description: This skill should be used to rebuild a machine's Claude Code configuration from a snapshot — a lost or replaced laptop, a fresh machine, a rebuilt one — and to read a machine back after any converge (a plugin update, a marketplace add, a relink, an engine adoption) whose tools report success over what they cannot see. Runs restore.sh (infers the source snapshot, refuses when several could apply), rewrites local marketplaces to their remotes, prints the manual checklist a script cannot do (SSH keys, gh auth, /login, MCP re-auth) and the clone commands, re-wires autosave, and ends by asking each wired component to report its own state with verify.sh. Triggers: "I lost my laptop", "set up my new machine", "restore my Claude Code setup", "rebuild this machine's config", "cold start on a replacement", "did the restore actually work", "verify my config after the plugin update", "every skill loads twice after the update". Distinct from `snapshot` (saves and shares config FROM this machine) and from the plugin marketplace (which installs the skills themselves). NOT a dotfiles manager and NOT for restoring a different boundary's snapshot onto this machine.
-version: 1.0.0
-summary: Rebuild a machine's Claude Code config from its snapshot — infer the source, rewrite marketplaces to remotes, print what only a human can do, then verify each wired component by asking it; also reads any converge back.
+description: This skill should be used to rebuild a machine's Claude Code configuration from a snapshot — a lost or replaced laptop, a fresh machine — and to read a machine back after any change to its wiring (a plugin update, a marketplace add, a relink, an engine adoption), because those tools report success over whatever they cannot see. Restores the saved config, points local marketplaces at their remotes, prints the steps only a person can do (SSH keys, gh auth, /login, MCP sign-in) and the clone commands, and ends by asking each wired component whether it works. Triggers: "I lost my laptop", "set up my new machine", "restore my Claude Code setup", "rebuild this machine's config", "cold start on a replacement", "did the restore actually work", "verify my config after the plugin update", "every skill loads twice after the update". Distinct from `snapshot` (saves and shares config FROM this machine) and from the plugin marketplace (which installs the skills). NOT a dotfiles manager, and NOT for restoring another boundary's snapshot onto this machine.
+version: 2.0.0
+summary: Rebuild a machine's Claude Code config from its snapshot, list what only a person can do, then ask each wired component whether it works — and read a machine back after any other change to its wiring.
 ---
 
-# restore — rebuild the machine, then ask it whether it works
+# Rebuild a machine, then ask it whether it works
 
-The other half of `snapshot`: the scripts live there, so this skill names them from its own
-directory — `S="${CLAUDE_SKILL_DIR}/../snapshot/scripts"`.
+The scripts belong to `snapshot`:
 
-```sh
-"$S/restore.sh"                  # rebuild a machine — infers the source snapshot
-"$S/restore.sh" --from <host>    # ...unless several exist, then name one
-"$S/verify.sh" [--quiet]         # does the restored config actually WORK?
+```bash
+S="${CLAUDE_SKILL_DIR}/../snapshot/scripts"
 ```
 
-`restore.sh` with no arguments does the right thing in the disaster case: if this hostname
-has no snapshot and exactly **one** exists, it uses it and says so. With several it refuses
-and lists them — silently picking one could restore the wrong machine's config.
+**Never restore one boundary's snapshot onto another boundary's machine.** It would bring in that side's paths, repository names, and memory settings.
 
-## Rules that matter
+## 1. Rebuild on a replacement machine
 
-- **Restore stops at what a script cannot do** — SSH keys, `gh auth`, `/login`, MCP re-auth,
-  secret files — and prints them as a checklist. A restore that silently skips those looks
-  complete and isn't.
-- **Marketplaces come back remote.** A `directory` marketplace runs plugins out of a working
-  tree no other machine sees. `restore.sh` rewrites each one whose checkout (or `repos.txt`
-  entry) has a remote to a `github`/`git` source with `autoUpdate: true`, keeping the name so
-  every install survives; the session-start check flags any that remain. Develop with
-  `claude --plugin-dir` instead, or set `MC_KEEP_DIRECTORY_MARKETPLACES=1` to keep one local.
-- **Verify behavior, not file presence.** `restore.sh` ends by running `verify.sh`: a hook can
-  be present, executable and wired, read state that never arrived, and exit 0 — only asking the
-  component can see that. A degraded component is a to-do, not a failed restore, and the manual
-  checklist still prints. `verify.sh` discovers what to check from `settings.json`, never from a
-  list kept in the script, because a hand-maintained list rots silently.
-- **Snapshots are per machine, and per boundary.** Never restore one boundary's snapshot onto
-  the other's machine: it would import that boundary's paths, repo names, and memory wiring.
+1. **Clone the config repo first.** It holds the list of everything else to clone. If SSH is not set up yet, that comes first, or clone over HTTPS.
+2. **Look, then restore.** A new machine has no pointer to the config repo yet, so name it:
 
-## Cold start on a replacement
+   ```bash
+   export MACHINE_CONFIG_REPO=/path/to/config-repo
+   "$S/restore.sh" --dry-run --from <old-host>
+   "$S/restore.sh" --from <old-host>
+   ```
 
-1. Clone the skills repo (this skill) **and** the config repo. Ordering matters: the config
-   repo carries the clone list for everything else.
-2. `scripts/restore.sh --from <old-hostname>`
-3. Work the printed manual checklist.
-4. Clone the listed repos; initialise submodules where relevant.
-5. `scripts/init.sh` for the new hostname, then `scripts/install.sh` — autosave takes it
-   from there.
-6. `scripts/verify.sh` again once the clones and links are in place. Step 2 ran it too, but
-   half the machine did not exist yet — this is the run that means something.
+   Without `--from`, it uses this hostname's snapshot, or the only one there is. With several, it refuses and lists them. **Ask which one.**
+3. **Give the user the printed list of manual steps:** the SSH key, `gh auth login`, the `claude` install and `/login`, MCP sign-in, secret files, and submodules. **The restore is not finished until these are done.**
+4. **Clone the listed repositories.** The commands are printed.
+5. **Turn saving on:** `"$S/init.sh" "$MACHINE_CONFIG_REPO"`, with that path written out, since an `export` does not last between calls. Then always run `claude plugin install machine-config@pleejr`. **The restored settings can call the plugin enabled when it is not installed,** and `install.sh` then wires nothing. On a machine that will not have the plugin, first set `machine-config@pleejr` to `false` under `enabledPlugins`, then run `"$S/install.sh"`, and check that it says `wired` or `already present`. `removing the legacy wiring instead` means that nothing is wired.
+6. **Verify again,** now that the repositories exist. The run inside step 2 came too early to mean much:
 
-## After any converge — read the machine back
+   ```bash
+   "$S/verify.sh"            # exit 1 if anything is degraded; --quiet prints only problems
+   ```
 
-Every step that changes this machine's wiring — `claude plugin update`, `marketplace add`, a
-relink, `restore.sh`, an engine adoption — reports on what it touched, and reports **success
-over whatever it cannot see**. Nothing fails; the gap shows up later as a wrong verdict. So once
-the step finishes, diff the machine against the union of **every** source that should feed it,
-not the one the tool knows:
+What the restore does along the way:
 
-- **Restart before trusting a plugin update.** `claude plugin update` installs beside the old
-  release. Until the restart, the loaded skill text, a hook's stable pointer and a typed `bin/`
-  path can each run a different release — a stale converge verb once re-created the skill
-  symlinks the new release had removed, so every skill loaded twice.
-- **After `marketplace add`, re-read the entry:** `jq '.extraKnownMarketplaces' ~/.claude/settings.json`.
-  The add rewrites it and silently drops `autoUpdate`; `remote-marketplaces.sh --check` looks only
-  at `directory` sources, so it will not flag this.
-- **After an install or relink, diff `~/.claude/skills/` against every enabled plugin's skills**,
-  across all marketplaces. A linker knows only its own marketplace and reports `already linked`
-  over the collisions it cannot see.
-- **An add-only, per-machine file never receives its upgrade** — a git-ignored hook installed
-  once keeps its first template while every version record agrees. Compare it by checksum against
-  the shipped copy, and repeat on each machine; a fix copied on one reaches no other.
-- **Identify a wired entry by a marker you wrote, not by its path.** A plugin's cache path moves
-  with every release, so a path match stops recognising the entry after an update, and a loose
-  substring claims someone else's.
-- **A slot the host allows once is not filled by enabling a plugin.** A plugin cannot provide
-  `statusLine`, and a feature shipped for a slot a local script already occupies never arrives.
+- **It keeps a dated backup** of each file it overwrites, and never deletes one it does not know.
+- **It warns about most paths in `settings.json` that name another home directory,** though not in `--dry-run`, and not for a path inside a longer command. `verify.sh` does not find them all either. Look for them yourself, and fix each line that names another home, or the hooks point at nothing: `cd "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" && grep -rnE '/(Users|home)/' settings.json skill-config.env skill-sources skill-state CLAUDE.md bin hooks 2>/dev/null`. A wrong `REPOS_DIR` in `skill-config.env` makes the next save record no repositories.
+- **It points local marketplaces at their remotes,** with `autoUpdate` on. To do only that, run `"$S/remote-marketplaces.sh"`, with `--check` or `--dry-run` to look first. A `directory` marketplace runs whatever one checkout happens to hold. To keep one local, set `MC_KEEP_DIRECTORY_MARKETPLACES=1`. For development, use `claude --plugin-dir`.
 
-Restore already ends with `verify.sh`; this is the same discipline for every other converge.
+## 2. Judge by behaviour, not by files
 
-## Making a skill verifiable
+A hook can be present, executable, and wired, find that the state it needs is missing, and exit 0. Only asking it shows that. `verify.sh` finds what to ask from `settings.json` and the enabled plugins. **A degraded component is work to do, not a failed restore.** Report it as such.
 
-A skill with durable state should say whether it is working, rather than leave a restore to
-infer it from files. Opt in by carrying the literal marker `# machine-config: selfcheck` in
-the script `settings.json` already points at, and accepting a `selfcheck` argument that:
+## 3. Read the machine back after any other change
 
-- takes no input and changes nothing — `verify.sh` runs it during a restore,
-- prints one short line per finding, each prefixed `ok:` or `degraded:`,
-- exits 0 when healthy, non-zero when degraded.
+Plugin updates, marketplace adds, relinks, and engine adoptions report on what they touched and call it success. Afterwards, compare the machine with **every** source that feeds it. `C` is `${CLAUDE_CONFIG_DIR:-$HOME/.claude}`.
 
-Only marker-carrying scripts are called: a hook command is arbitrary code, and probing it with an
-unexpected argument could have side effects a verification pass must not cause. The retired `expand-acronyms`
-was the worked example — its degraded case, a wired hook with no mode file behind it, is
-indistinguishable from health by inspection.
+- **After a plugin update, restart before trusting it.** Until then, the loaded skill text, a hook, and a typed command can each come from a different release.
+- **After `marketplace add`, read the entry again:** `jq '.extraKnownMarketplaces' "$C/settings.json"`. The add can drop `autoUpdate` without saying so, and `remote-marketplaces.sh --check` looks only at local ones.
+- **After an install or relink, and whenever skills load twice,** compare `$C/skills/` with the skills of every enabled plugin, in all marketplaces. A linker knows only its own, and reports `already linked` over a clash.
+- **A file that is installed once is never upgraded.** Compare it by checksum with the shipped copy, on each machine.
+- **Recognize a wired entry by a marker inside it, not by its path.** A plugin's path changes with each release.
+- **Enabling a plugin does not fill a slot that allows only one.** No plugin can provide `statusLine`, so it must be wired by hand.
+
+## 4. Make a skill checkable
+
+A skill with lasting state should be able to say whether it works. In the script that `settings.json` points at, add the exact comment `# machine-config: selfcheck`, and accept a `selfcheck` argument that:
+
+- takes no other input and **changes nothing**
+- prints one short line for each finding, starting with `ok:` or `degraded:`
+- exits 0 when healthy, and with anything else when degraded
+
+`verify.sh` calls only scripts with that marker, since running an unknown hook with a strange argument could do anything.
