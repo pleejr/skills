@@ -45,8 +45,8 @@ option with that number, `j` and `k` move, and Cmd+Enter or Ctrl+Enter sends.
 
 ## When something is missing
 
-- **A session is not listed:** run `decision-inbox list`. `open` counts the sessions the host knows,
-  and `unreadable` names those with no readable transcript, such as another config folder's.
+- **A session is not listed:** run `decision-inbox list`. `open` counts the sessions whose
+  conversation id the host reports, and `unreadable` names those with no readable transcript, such as another config folder's.
 - **"This session moved on":** it said something new, or was answered in its terminal. The open card
   stays, with any draft, but cannot be sent. Pick the session again from the list.
 - **"Not confirmed":** the answer did not show up in the transcript within six seconds, so the card

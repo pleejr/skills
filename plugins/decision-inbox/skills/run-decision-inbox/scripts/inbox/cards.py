@@ -10,8 +10,8 @@ FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 STANDING = ("autonomous", "auto-ultra")
 
 
-def last_outside_fences(pattern, text):
-    """A quoted example inside a code fence is not a question."""
+def fences(text):
+    """The (start, end) of every code fence. What is inside one is an example, not a question."""
     spans, inside, start, offset = [], "", 0, 0
     for line in text.splitlines(keepends=True):
         fence = FENCE.match(line.rstrip("\r\n"))
@@ -25,6 +25,11 @@ def last_outside_fences(pattern, text):
         offset += len(line)
     if inside:
         spans.append((start, offset))
+    return spans
+
+
+def last_outside_fences(pattern, text):
+    spans = fences(text)
     hits = [m for m in pattern.finditer(text) if not any(a <= m.end() - 1 < b for a, b in spans)]
     return hits[-1] if hits else None
 
@@ -34,8 +39,12 @@ def parse(text):
     if not found:
         kind = "action" if last_outside_fences(ACTIONS, text) else "idle"
         return {"kind": kind, "question": "", "context": text, "options": [], "standing": [], "hardStop": False}
+    asked_text = text[found.end():]
+    for start, end in reversed(fences(asked_text)):
+        asked_text = asked_text[:start] + asked_text[end:]
+    steps = ACTIONS.search(asked_text)
     question, options = [], []
-    for line in text[found.end():].splitlines():
+    for line in asked_text[:steps.start() if steps else None].splitlines():
         option = OPTION.match(line) or PLAIN.match(line)
         if option:
             options.append({"mark": option[1] or "", "title": option[2].strip().rstrip(":"),

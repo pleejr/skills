@@ -124,7 +124,7 @@ function drawList() {
 }
 function drawCard() {
   const c = find(), main = $('main'), id = c ? key(c) + c.kind + c.unconfirmed : ''
-  if (id === drawn) return  // Leave a half-written answer alone.
+  if (id === drawn && !(c && $('#moved'))) return  // Leave a half-written answer alone.
   if (!c && current) return retire()
   drawn = id
   main.replaceChildren()
@@ -205,6 +205,7 @@ async function submit() {
       if (current === sentFrom) current = cards[0] ? key(cards[0]) : null
     } else {
       notice = {bad: true, text: `Typed into ${c.label}, but not confirmed. Check its terminal.`}
+      if (current === sentFrom) drawn = ''  // Draw it again, so a resend needs a new choice.
       cards = cards.map(x => key(x) === sentFrom ? {...x, unconfirmed: true} : x)
     }
     draw(); status()

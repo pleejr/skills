@@ -92,6 +92,10 @@ class Cards(unittest.TestCase):
         self.assertEqual([(o["mark"], o["title"]) for o in card["options"]],
                          [("1", "Merge"), ("2", "Wait a day"), ("3", "Close")])
 
+    def test_later_steps_and_fences_are_not_options(self):
+        card = parse("**Decision:** Go?\n1. **A**: x\n```\n1. echo\n```\n2. **B**: y\n\n**Actions:**\n1. Log in")
+        self.assertEqual([o["title"] for o in card["options"]], ["A", "B"])
+
     def test_fences_close_only_on_their_own_mark(self):
         self.assertEqual(parse("````\n```\n**Decision:** Fake?\n```\n````")["kind"], "idle")
         self.assertEqual(parse("```echo hi```\n**Decision:** Real?")["kind"], "decision")
