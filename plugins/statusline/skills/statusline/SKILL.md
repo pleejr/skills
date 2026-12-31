@@ -17,8 +17,8 @@ S="${CLAUDE_SKILL_DIR}/scripts"
 ```
 
 - **Run `status` first.** If another status line is set, `wire` replaces it and saves it, and `unwire` restores it. **Tell the user which script will be replaced before running `wire`.**
-- **To change the options** (`--padding 2`, or `--interval N`, where 0 turns the timed refresh off), run `unwire` and then `wire` with the option. On an entry that is already wired, `wire` ignores them.
-- **An update moves the script's path.** A hook corrects it at the next session start, or `"$S/wire.sh" heal` from the new version's folder. In the session that did the update, `heal` is still the old copy, and changes nothing without saying so. `STATUSLINE_HEAL=0` turns off the hook and `heal` run by hand; `wire` still corrects the path.
+- **To change the options** (`--padding 2`, or `--interval N`, where 0 turns the timed refresh off), run `unwire` and then `wire` with the option. On an entry that is already wired with the current path, `wire` ignores them.
+- **An update moves the script's path.** A hook corrects it at the next session start, or `"$S/wire.sh" heal` from the new version's folder. In the session that did the update, `heal` is still the old copy, and changes nothing without saying so. `STATUSLINE_HEAL=0` turns off the hook and `heal` run by hand; `wire` still corrects the path, but it resets the options, so pass them again.
 - The entry is recognized by the marker `CC_STATUSLINE=pleejr` in its command. An entry without it belongs to someone else, and only `wire` ever replaces it. Every write backs up `settings.json` first.
 
 ## What each part means
