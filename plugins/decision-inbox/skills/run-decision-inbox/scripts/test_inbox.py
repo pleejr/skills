@@ -113,6 +113,18 @@ class Cards(unittest.TestCase):
         for text in ("Speed", "Log in", "Why A"):
             self.assertIn(text, card["context"])
 
+    def test_options_are_one_list(self):
+        def titles(text):
+            return [o["title"] for o in parse("**Decision:** Go?\n" + text)["options"]]
+        self.assertEqual(titles("- **Both**: x\n- **One**: y\n\n1. **Import**: z\n2. **Clean**: w"), ["Both", "One"])
+        self.assertEqual(titles("1. Merge\n2. Wait\n\nThen I will:\n1. Tag\n3. Close"), ["Merge", "Wait"])
+
+    def test_details_and_plain_bullets_are_kept(self):
+        card = parse("**Decision:** Which?\n1. **Delete** .env\n2. **Keep** ...")
+        self.assertEqual([o["detail"] for o in card["options"]], [".env", "..."])
+        card = parse("**Decision:** Which?\n- Merge now\n- Wait")
+        self.assertEqual((card["question"], card["context"]), ("Which?", "- Merge now\n- Wait"))
+
     def test_fences_close_only_on_their_own_mark(self):
         self.assertEqual(parse("````\n```\n**Decision:** Fake?\n```\n````")["kind"], "idle")
         self.assertEqual(parse("```echo hi```\n**Decision:** Real?")["kind"], "decision")
@@ -215,6 +227,15 @@ class Answering(Case):
             self.board.answer("p1", "m2", "yes")
         self.assertEqual(caught.exception.status, 502)
         self.assertEqual(len(self.board.cards()["cards"]), 1)
+
+    def test_an_open_dialog_takes_no_answer(self):
+        ask = assistant("m2", "")
+        ask["message"]["content"] = [{"type": "tool_use", "name": "AskUserQuestion", "input": {}}]
+        self.add(user("go on"), ask)
+        self.assertEqual(self.board.cards()["cards"][0]["kind"], "blocked")
+        with self.assertRaises(Refused):
+            self.board.answer("p1", "m2", "yes")
+        self.assertEqual(self.host.sent, [])
 
     def test_blocked_card_offers_no_answer(self):
         self.host.state = BLOCKED

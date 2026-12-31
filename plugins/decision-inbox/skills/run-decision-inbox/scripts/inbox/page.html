@@ -44,7 +44,7 @@ textarea{display:block;width:100%;min-height:72px;font:inherit;color:inherit;bac
 <nav aria-label="Sessions waiting on you"></nav>
 <main></main>
 <script>
-const GROUPS = {decision: 'Decisions', blocked: 'Permission prompts', action: 'Steps for you', idle: 'Finished or idle'}
+const GROUPS = {decision: 'Decisions', blocked: 'Prompts in a terminal', action: 'Steps for you', idle: 'Finished or idle'}
 const $ = s => document.querySelector(s)
 let cards = [], current = null, drafts = {}, drawn = '', busy = false, notice = null
 
@@ -125,7 +125,7 @@ function drawList() {
       row.dataset.key = key(c)
       row.setAttribute('aria-current', key(c) === current)
       nav.append(row)
-      if (focused === key(c)) row.focus()
+      if (focused === key(c)) row.focus({preventScroll: true})
     }
   }
   if (!cards.length) nav.append(el('p', {className: 'empty'}, 'No session is waiting on you.'))
@@ -146,7 +146,7 @@ function drawCard() {
   main.append(card)
   if (c.unconfirmed) card.append(el('p', {className: 'alert'}, 'An answer may have been typed into this session, but it is not confirmed. Check its terminal before you send again.'))
   if (c.kind === 'blocked') {
-    card.append(el('p', {}, 'Permission prompts can only be answered in the terminal.'), focus)
+    card.append(el('p', {}, 'This prompt can only be answered in the terminal.'), focus)
     return
   }
   const choices = [...c.options, ...c.standing], buttons = []

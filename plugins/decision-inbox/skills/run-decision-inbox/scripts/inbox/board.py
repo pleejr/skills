@@ -33,12 +33,14 @@ class Board:
         if reader is None or not reader.exists(session.native_id):
             return None
         base = {"session": session.id, "label": session.label, "topic": session.topic}
+        if session.state not in (WAITING, BLOCKED):
+            return None
         message = reader.last_message(session.native_id)
-        if session.state == BLOCKED:
+        if session.state == BLOCKED or message and message.dialog:
             return {**base, "message": "", "at": message.at if message else "", "kind": "blocked",
-                    "question": "Waiting on a permission prompt", "context": "", "options": [],
+                    "question": "Waiting on a prompt in its terminal", "context": "", "options": [],
                     "standing": [], "hardStop": False, "unconfirmed": False}
-        if session.state != WAITING or message is None or self._answered.get(session.id) == message.id:
+        if message is None or self._answered.get(session.id) == message.id:
             return None
         return {**base, "message": message.id, "at": message.at, **parse(message.text),
                 "unconfirmed": self._unconfirmed.get(session.id) == message.id}

@@ -36,7 +36,7 @@ It needs Python 3.9 or newer and no packages. `decision-inbox stop` ends it; so 
 | Group | Meaning |
 |---|---|
 | Decisions | The closing message has a `**Decision:**` block; its numbered or bold list items become the options |
-| Permission prompts | The session is stuck on a prompt that only its terminal can answer |
+| Prompts in a terminal | A permission prompt, a plan approval, or a question picker is open, and only the terminal can answer it |
 | Steps for you | The closing message has an `**Actions:**` block |
 | Finished or idle | Anything else that ended its turn; a reply still reaches it |
 

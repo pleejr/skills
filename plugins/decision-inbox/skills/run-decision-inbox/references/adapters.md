@@ -16,6 +16,7 @@ Implement `exists`, `last_message`, `bookmark`, and `has_prompt`, then add the c
 `agents/__init__.py` under the name the host reports for that agent.
 
 - Return `None` from `last_message` when the person spoke last, so the card disappears.
+- Set `Message.dialog` when a question or approval is open, since typed text would land in it.
 - `has_prompt` confirms an answer: is this text recorded as the person's prompt after the bookmark?
 - Change `Message.id` whenever the session says something new. The board refuses an answer whose
   id is out of date.

@@ -32,6 +32,7 @@ class Message:
     id: str   # changes whenever the session says something new
     text: str
     at: str   # ISO time
+    dialog: bool = False  # a question or approval is open, so typed text would land in it
 
 
 class Host:

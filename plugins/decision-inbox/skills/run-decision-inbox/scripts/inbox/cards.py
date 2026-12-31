@@ -8,6 +8,8 @@ ACTIONS = re.compile(r"^\s*\*\*Actions?:?\*\*:?", re.M)
 HEADING = re.compile(r"^(?:#{1,6}\s|\*\*[^*]+(?::\*\*|\*\*:|\*\*$))")
 OPTION = re.compile(r"^(?:(\d+)[.)]|[-*])\s+\*\*(.+?)\*\*\s*(.*)$")
 PLAIN = re.compile(r"^(\d+)[.)]\s+(.+)()$")
+ITEM = re.compile(r"^(?:\d+[.)]|[-*])\s")
+SEPARATOR = re.compile(r"^\s*[:.,](?=\s|$)")
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 STANDING = ("autonomous", "auto-ultra")
 
@@ -36,6 +38,18 @@ def last_outside_fences(pattern, text):
     return hits[-1] if hits else None
 
 
+def is_standing(title):
+    return title.lower().startswith(STANDING)
+
+
+def follows(options, mark):
+    """The options are one list: the same kind of marker throughout, and numbers that count up."""
+    marks = [o["mark"] for o in options if not is_standing(o["title"])]
+    if not marks:
+        return True
+    return int(mark) == int(marks[-1]) + 1 if mark and marks[-1] else mark == marks[-1]
+
+
 def parse(text):
     found = last_outside_fences(DECISION, text)
     if not found:
@@ -43,24 +57,23 @@ def parse(text):
         return {"kind": kind, "question": "", "context": text, "options": [], "standing": [], "hardStop": False}
     question, options, rest = [], [], []  # rest is everything else, still shown on the card.
     asked_text = text[found.end():]
-    spans, offset, gap, ended = fences(asked_text), 0, False, False
+    spans, offset, gap, closed, ended = fences(asked_text), 0, False, False, False
     for raw in asked_text.splitlines(keepends=True):
         line, fenced = raw.rstrip(), any(a <= offset < b for a, b in spans)
         offset += len(raw)
         ended = ended or (not fenced and bool(options) and bool(HEADING.match(line)))
-        option = None if fenced or ended else OPTION.match(line) or PLAIN.match(line)
-        if option and not option[1] and any(o["mark"] for o in options) \
-                and not option[2].lower().startswith(STANDING):
-            option = None  # Among numbered options, a bullet is a remark.
-            rest.append(line)
-        elif option:
-            options.append({"mark": option[1] or "", "title": option[2].strip().rstrip(":"),
-                            "detail": option[3].lstrip(":., ").strip()})
-        elif fenced or ended or not line or (options and gap and not line[0].isspace()):
-            rest.append(line)
-        elif options:
+        item = None if fenced or ended else OPTION.match(line) or PLAIN.match(line)
+        if item and (is_standing(item[2]) or not closed and follows(options, item[1] or "")):
+            options.append({"mark": item[1] or "", "title": item[2].strip().rstrip(":"),
+                            "detail": SEPARATOR.sub("", item[3]).strip()})
+        elif options and line and line[0].isspace() and not (fenced or ended or closed):
             options[-1]["detail"] = (options[-1]["detail"] + " " + line.strip()).strip()
-        else:
+        elif options and line and not (fenced or ended or closed or gap or ITEM.match(line)):
+            options[-1]["detail"] = (options[-1]["detail"] + " " + line.strip()).strip()
+        elif options or rest or fenced or ITEM.match(line):
+            rest.append(line)
+            closed = closed or bool(options and line and not fenced)
+        elif line:
             question.append(line.strip())
         gap = not line
     standing = [o for o in options if o["title"].lower().startswith(STANDING)]
