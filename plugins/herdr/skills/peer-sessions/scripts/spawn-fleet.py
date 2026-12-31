@@ -252,6 +252,17 @@ def repository_root(directory):
     return os.path.dirname(common) if os.path.basename(common) == ".git" else top
 
 
+def present(path):
+    """Whether path exists, or might: a folder that cannot be read does not count as empty."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        pass
+    return True
+
+
 def is_trusted(directory, trusted):
     """Whether claude starts in directory without the folder-trust prompt.
 
@@ -268,9 +279,14 @@ def is_trusted(directory, trusted):
         here = pathlib.Path(directory)
         if directory in trusted:
             return True
-        own = (".claude/settings.json", ".claude/settings.local.json", ".mcp.json")
-        return (any(str(parent) in trusted for parent in here.parents)
-                and not any(os.path.lexists(here / name) for name in own))
+        if any(present(here / name) for name in (".claude/settings.json", ".claude/settings.local.json", ".mcp.json")):
+            return False
+        for parent in here.parents:
+            if str(parent) in trusted:
+                return True
+            if present(parent / ".mcp.json"):  # claude reads this one from the folders above too
+                return False
+        return False
     return root in trusted
 
 
