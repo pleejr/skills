@@ -1,7 +1,7 @@
 ---
 name: check-plugin-updates
 description: This skill should be used to report which installed Claude Code plugins are behind their marketplace's latest release, and to update them once the user agrees — after the session-start "plugins: N outdated" banner, or on request. Lists each outdated plugin with its installed and latest version, runs the exact update commands the check printed only after a yes, then tells the user to run /reload-plugins or start a new session. Covers every marketplace: GitHub, git, and local clones, including a clone that is behind its own remote. Triggers: "are my plugins up to date", "check for plugin updates", "which plugins are outdated", "update my plugins", "update them", "the banner says plugins are outdated", "refresh the plugin check", "/plugin-updates". Distinct from `/plugin` (Claude Code's own install and marketplace screen) and from wiki-engine's `update` skill, which records the engine release in a vault and still follows an engine update. NOT for installing a new plugin, adding a marketplace, or writing one.
-version: 2.0.1
+version: 2.0.2
 summary: Show which installed plugins are behind their marketplace's latest release, update them once the user agrees, and say how to load the new versions.
 ---
 
@@ -42,6 +42,8 @@ A plugin without a version number counts as outdated only when its own directory
 The lookup never asks for a password or opens a keychain prompt. A private GitHub repository is tried over HTTPS and then over SSH, which works only with a key that needs no prompt. If neither works, check the network and the address of the marketplace. **Then run the check with `--refresh`,** since a failed lookup is not tried again until the interval ends. The session-start banner keeps its own lookup, and may repeat the failure until then.
 
 A source type that `is not checked` can only be looked up by hand, at its own address.
+
+**`no readable catalog` and `could not be read`** mean that a file in the marketplace is damaged or has an unexpected shape. That is for its owner to fix. It does not mean that a plugin was dropped, so do not offer an uninstall.
 
 **`compared with an earlier copy`** means that the lookup failed, and an older copy of the marketplace was on disk. There may be updates that it does not name, and the rest of what was compared that way is not counted as current. If a line shows a latest version older than the installed one, the plugin was updated after that copy was made, so ignore the line.
 

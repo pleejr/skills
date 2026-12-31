@@ -270,6 +270,24 @@ printf '{"drifted":true}\n' > "$CLAUDE_CONFIG_DIR/keybindings.json"
 sc
 printf '%s' "$scout" | sed -n 1p | grep -q 'snapshot stale'; ck $? "session-check: still reports snapshot drift"
 
+# An unfinished merge or cherry-pick blocks autosave's commit, resolved or not. A stopped
+# revert does not, so it must stay out of the banner.
+! printf '%s' "$scout" | grep -q 'autosave BLOCKED'; ck $? "session-check: no autosave warning with nothing unfinished"
+R="$MACHINE_CONFIG_REPO"; rg() { git -C "$R" -c user.email=t@example.invalid -c user.name=t "$@"; }
+[ -d "$R/.git" ] || rg init -q -b main
+rg add -A; rg commit -qm base --allow-empty; tip="$(rg rev-parse HEAD)"
+for op in MERGE_HEAD:merge CHERRY_PICK_HEAD:cherry-pick; do
+  printf '%s\n' "$tip" > "$R/.git/${op%%:*}"
+  rg commit -qm x --allow-empty -- machines >/dev/null 2>&1; [ $? -ne 0 ]; ck $? "fixture: git does refuse the commit during a ${op#*:}"
+  sc
+  printf '%s' "$scout" | sed -n 1p | grep -q "autosave BLOCKED (unfinished ${op#*:})"; ck $? "session-check: an unfinished ${op#*:} is in the banner"
+  [ "$scrc" -eq 0 ]; ck $? "session-check: and it still exits 0"
+  rm -f "$R/.git/${op%%:*}"
+done
+printf '%s\n' "$tip" > "$R/.git/REVERT_HEAD"; sc
+! printf '%s' "$scout" | grep -q 'autosave BLOCKED'; ck $? "session-check: a revert, which does not block autosave, is not reported"
+rm -f "$R/.git/REVERT_HEAD"
+
 # --- reset — section 15 deliberately leaves a REFUSED style behind, and every assertion
 # below reads the exit status, so its refusal would be attributed to the second store.
 rm -f "$DST/Unapplied.md" "$MACHINE_CONFIG_REPO/shared/output-styles/Unapplied.md"
@@ -454,12 +472,23 @@ printf '%s Promoted.md\n' "$sum" >> "$MAN"
 mkdir -p "$T/nocp"; printf '#!/bin/sh\nexit 1\n' > "$T/nocp/cp"; chmod +x "$T/nocp/cp"   # every backup fails
 PATH="$T/nocp:$PATH" run --styles-only
 cmp -s "$DST/Promoted.md" "$T/promoted.orig"; ck $? "takeover: not removed when the backup fails"
+saout="$(PATH="$T/nocp:$PATH" bash "$SA" 2>&1)"
+printf '%s' "$saout" | sed -n 1p | grep -q 'styles: backup FAILED'; ck $? "session-apply: a failed backup is in the banner"
+printf '%s' "$saout" | grep -q 'could not back up .*Promoted.md'; ck $? "session-apply: and the note names the style"
 run --check --styles-only
 ! ls "$DST"/Promoted.md.bak.* >/dev/null 2>&1; ck $? "takeover: --check makes no backup"
 run --styles-only
 [ ! -e "$DST/Promoted.md" ]; ck $? "takeover: a managed copy that differs from the plugin's is removed"
 cat "$DST"/Promoted.md.bak.* 2>/dev/null | cmp -s - "$T/promoted.orig"; ck $? "takeover: and its text is kept in a backup"
 printf '%s' "$out" | grep -q 'backup alongside'; ck $? "takeover: and says so"
+# The same removal at session start, where the only reader is the note.
+rm -f "$DST"/Promoted.md.bak.*; cp "$T/promoted.orig" "$DST/Promoted.md"; printf '%s Promoted.md\n' "$sum" >> "$MAN"
+sa
+printf '%s' "$saout" | grep -q 'may be the only copy' && printf '%s' "$saout" | grep -q "^$DST/Promoted.md$"; ck $? "session-apply: says that a removed style's text was kept"
+! printf '%s' "$saout" | grep -q 'backup FAILED'; ck $? "session-apply: and does not call that a failure"
+cp "$SK/Promoted.md" "$DST/Promoted.md"; printf '%s Promoted.md\n' "$(cksum < "$DST/Promoted.md" | tr -d ' ')" >> "$MAN"
+sa
+[ ! -e "$DST/Promoted.md" ] && ! printf '%s' "$saout" | grep -q 'only copy'; ck $? "session-apply: silent about backups when the plugin has the same text"
 rm -f "$SK/Promoted.md" "$DST"/Promoted.md.bak.*
 cp "$T/settings.pre-craft" "$CLAUDE_CONFIG_DIR/settings.json"
 rm -f "$SK/Taken.md" "$SK/Edited.md" "$SK/Newer.md" "$DST/Edited.md"

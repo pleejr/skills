@@ -45,7 +45,7 @@ def git(*args, cwd=None, timeout=10.0):
     instead of opening a keychain prompt in the middle of session start."""
     try:
         r = subprocess.run(["git", "-c", "credential.helper=", *args], cwd=cwd, env=GIT_ENV,
-                           capture_output=True, text=True, timeout=timeout)
+                           capture_output=True, text=True, errors="replace", timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return r.stdout if r.returncode == 0 else None
@@ -170,11 +170,17 @@ def external(ident, src, state, due):
 
 
 def show_json(repo, rev, path):
+    """A JSON object from the repo at rev, or None when it is missing or is anything else."""
     out = git("-C", repo, "show", f"{rev}:{path}")
     try:
-        return json.loads(out) if out else None
+        found = json.loads(out) if out else None
     except ValueError:
         return None
+    return found if isinstance(found, dict) else None
+
+
+def unreadable(e):
+    return f"could not be read ({type(e).__name__})"
 
 
 def main():
@@ -187,6 +193,17 @@ def main():
         return
     state_path = os.path.join(DATA, "state.json")
     state = load(state_path, {})
+    state = {k: v for k, v in state.items() if isinstance(v, dict)} if isinstance(state, dict) else {}
+    for st in state.values():  # a damaged value is looked up again, as if it were never there
+        if not isinstance(st.get("stamp", 0), (int, float)):
+            del st["stamp"]
+        if not isinstance(st.get("upstream", ""), str):
+            del st["upstream"]
+
+    def source(mkt):
+        entry = known.get(mkt)
+        src = entry.get("source") if isinstance(entry, dict) else None
+        return src if isinstance(src, dict) else {}
     try:
         interval = int(os.environ.get("PLUGIN_UPDATES_INTERVAL", "86400"))
     except ValueError:
@@ -202,7 +219,7 @@ def main():
 
     failed = {}
     for mkt in by_mkt:
-        src = (known.get(mkt) or {}).get("source") or {}
+        src = source(mkt)
         st = state.get(mkt, {})
         stamp = float(st.get("stamp", 0))
         moved = any(epoch(rec.get("lastUpdated", "")) > stamp for _, rec in by_mkt[mkt])
@@ -211,16 +228,84 @@ def main():
         # source's, so waiting out the interval reported it "never looked up" for a day.
         resourced = st.get("source") != src
         if "--refresh" in sys.argv or now >= stamp + interval or moved or resourced:
-            err = lookup(mkt, src, state)
+            try:
+                err = lookup(mkt, src, state)
+            except Exception as e:
+                err = unreadable(e)
             state.setdefault(mkt, {})["source"] = src  # absent when the lookup ran out of time
             if err:
                 failed[mkt] = err
                 state[mkt]["error"] = err  # sessions inside the interval repeat the real reason
             else:
                 state[mkt].pop("error", None)
-    current, outdated, notes, cmds, unchecked = 0, [], [], [], {}
+    current, outdated, notes, cmds, unchecked = [], [], [], [], {}
+
+    def compare(name, rec, ident, mkt, repo, latest, entries, err, mkt_cmds):
+        """Sort one installed plugin into current, outdated, dropped, or not checked."""
+        scope = rec.get("scope", "user")
+        upd = f"claude plugin update {ident}" + ("" if scope == "user" else f" --scope {scope}")
+        if scope != "user" and rec.get("projectPath"):
+            upd = f"(cd {rec['projectPath']} && {upd})"
+        inst = str(rec.get("version", ""))
+        entry = entries.get(name)
+        if entry is None and err:  # it may have been added after the earlier copy was made
+            unchecked[ident] = "not in the earlier copy"
+            return
+        if entry is None:
+            notes.append(f"{ident} is no longer in the {mkt} marketplace (claude plugin uninstall {ident} if unwanted)")
+            return
+        psrc = entry.get("source")
+        new = why = None
+        if isinstance(psrc, str):
+            path = (psrc[2:] if psrc.startswith("./") else psrc).strip("/")
+            path = "" if path == "." else path  # "" is the repository root
+            manifest = show_json(repo, latest, f"{path}/.claude-plugin/plugin.json".lstrip("/")) or {}
+            ver = manifest.get("version") or entry.get("version")
+            if ver:
+                new = None if str(ver) == inst else str(ver)
+            else:
+                # Unversioned: installed as a marketplace commit. Outdated only when the
+                # plugin's own files changed since — a commit elsewhere changes nothing it runs.
+                sha = str(rec.get("gitCommitSha") or inst)
+                # The recorded commit can name nothing (first 12 digits right, tail padded);
+                # the short commit Claude Code installed under still resolves.
+                if inst and git("-C", repo, "cat-file", "-e", f"{sha}^{{commit}}") is None:
+                    sha = inst
+                same = latest.startswith(sha) or (
+                    git("-C", repo, "cat-file", "-e", f"{sha}^{{commit}}") is not None
+                    and git("-C", repo, "diff", "--quiet", sha, latest, "--", path or ".") is not None)
+                new = None if same else latest[:12]
+                inst = sha[:12]
+        elif isinstance(psrc, dict):
+            ver = entry.get("version")
+            ref = str(psrc.get("ref", ""))
+            if not ver and re.fullmatch(r"v?\d+(\.\d+)*([-+].*)?", ref):
+                ver = ref
+            if not ver:
+                # The catalog names the repo and nothing else: ask that repo.
+                st = state.get("ext:" + ident, {})
+                stamp = float(st.get("stamp", 0))
+                due = ("--refresh" in sys.argv or now >= stamp + interval or "error" not in st
+                       or epoch(rec.get("lastUpdated", "")) > stamp)
+                ver, why = external(ident, psrc, state, due)
+                if why:
+                    unchecked[ident] = why + (EARLIER if ver else "")
+                if not ver:
+                    return
+                inst = str(rec.get("version", ""))
+            ver = str(ver).lstrip("v")
+            new = None if ver == inst.lstrip("v") else ver
+        else:
+            unchecked[ident] = "unrecognised source"
+            return
+        if new:
+            outdated.append(f"{ident} {inst} → {new}")
+            mkt_cmds.append(upd)
+        elif not err and not why:
+            current.append(ident)
+
     for mkt, plugins in sorted(by_mkt.items()):
-        src = (known.get(mkt) or {}).get("source") or {}
+        src = source(mkt)
         if src.get("source") == "directory":
             repo = src.get("path", "")
             latest = (git("-C", repo, "rev-parse", "HEAD") or "").strip()
@@ -235,71 +320,19 @@ def main():
         if err:
             # An earlier copy can still prove a plugin outdated, but never that it is current.
             unchecked[mkt] = err + EARLIER
-        catalog = show_json(repo, latest, ".claude-plugin/marketplace.json") or {}
-        entries = {p.get("name"): p for p in catalog.get("plugins", []) if isinstance(p, dict)}
+        catalog = show_json(repo, latest, ".claude-plugin/marketplace.json")
+        if catalog is None or not isinstance(catalog.get("plugins"), list):
+            unchecked.setdefault(mkt, "no readable catalog")  # says nothing about what was dropped
+            continue
+        entries = {p["name"]: p for p in catalog["plugins"]
+                   if isinstance(p, dict) and isinstance(p.get("name"), str)}
         mkt_cmds = []
         for name, rec in plugins:
             ident = f"{name}@{mkt}"
-            scope = rec.get("scope", "user")
-            upd = f"claude plugin update {ident}" + ("" if scope == "user" else f" --scope {scope}")
-            if scope != "user" and rec.get("projectPath"):
-                upd = f"(cd {rec['projectPath']} && {upd})"
-            inst = str(rec.get("version", ""))
-            entry = entries.get(name)
-            if entry is None and err:  # it may have been added after the earlier copy was made
-                unchecked[ident] = "not in the earlier copy"
-                continue
-            if entry is None:
-                notes.append(f"{ident} is no longer in the {mkt} marketplace (claude plugin uninstall {ident} if unwanted)")
-                continue
-            psrc = entry.get("source")
-            new = why = None
-            if isinstance(psrc, str):
-                path = psrc[2:] if psrc.startswith("./") else psrc
-                manifest = show_json(repo, latest, f"{path.rstrip('/')}/.claude-plugin/plugin.json") or {}
-                ver = manifest.get("version") or entry.get("version")
-                if ver:
-                    new = None if str(ver) == inst else str(ver)
-                else:
-                    # Unversioned: installed as a marketplace commit. Outdated only when the
-                    # plugin's own files changed since — a commit elsewhere changes nothing it runs.
-                    sha = str(rec.get("gitCommitSha") or inst)
-                    # The recorded commit can name nothing (first 12 digits right, tail padded);
-                    # the short commit Claude Code installed under still resolves.
-                    if inst and git("-C", repo, "cat-file", "-e", f"{sha}^{{commit}}") is None:
-                        sha = inst
-                    same = latest.startswith(sha) or (
-                        git("-C", repo, "cat-file", "-e", f"{sha}^{{commit}}") is not None
-                        and git("-C", repo, "diff", "--quiet", sha, latest, "--", path) is not None)
-                    new = None if same else latest[:12]
-                    inst = sha[:12]
-            elif isinstance(psrc, dict):
-                ver = entry.get("version")
-                ref = str(psrc.get("ref", ""))
-                if not ver and re.fullmatch(r"v?\d+(\.\d+)*([-+].*)?", ref):
-                    ver = ref
-                if not ver:
-                    # The catalog names the repo and nothing else: ask that repo.
-                    st = state.get("ext:" + ident, {})
-                    stamp = float(st.get("stamp", 0))
-                    due = ("--refresh" in sys.argv or now >= stamp + interval or "error" not in st
-                           or epoch(rec.get("lastUpdated", "")) > stamp)
-                    ver, why = external(ident, psrc, state, due)
-                    if why:
-                        unchecked[ident] = why + (EARLIER if ver else "")
-                    if not ver:
-                        continue
-                    inst = str(rec.get("version", ""))
-                ver = str(ver).lstrip("v")
-                new = None if ver == inst.lstrip("v") else ver
-            else:
-                unchecked[ident] = "unrecognised source"
-                continue
-            if new:
-                outdated.append(f"{ident} {inst} → {new}")
-                mkt_cmds.append(upd)
-            elif not err and not why:
-                current += 1
+            try:
+                compare(name, rec, ident, mkt, repo, latest, entries, err, mkt_cmds)
+            except Exception as e:  # one bad entry must not silence the rest
+                unchecked[ident] = unreadable(e)
         st = state.get(mkt, {})
         if src.get("source") == "directory" and st.get("upstream"):
             up = st["upstream"]
@@ -323,7 +356,7 @@ def main():
     skipped = f" · not checked: {', '.join(f'{k} ({v})' for k, v in unchecked.items())}" if unchecked else ""
 
     if outdated or notes:
-        head = f"plugins: {len(outdated)} outdated, {current} current{skipped}"
+        head = f"plugins: {len(outdated)} outdated, {len(current)} current{skipped}"
         banner = "\n".join([head] + [f"  {o}" for o in outdated] + [f"  {n}" for n in notes])
         context = banner
         if cmds:
@@ -332,7 +365,7 @@ def main():
                         "\nThen tell the user to run /reload-plugins, or start a new session, so this "
                         "session loads the updated plugins.")
     else:
-        banner = f"plugins: {current} current" + (f" (looked up {ago})" if ago else "") + skipped
+        banner = f"plugins: {len(current)} current" + (f" (looked up {ago})" if ago else "") + skipped
         context = ""
 
     try:

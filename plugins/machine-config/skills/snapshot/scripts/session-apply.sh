@@ -68,6 +68,11 @@ changed="${changed% }"
 # setting's old and new names. Pairs, one per line: <old name><TAB><new name>.
 taken="$(printf '%s\n' "$out" | sed -n 's/^apply:   a setting of "outputStyle": "\(.*\)" must become "\(.*\)"$/\1	\2/p')"
 
+# Backups: styles whose replaced or removed text was kept, and styles left alone because the
+# backup failed. The second kind changes nothing on disk, so nothing else would mention it.
+kept="$(printf '%s\n' "$out" | sed -n 's/^apply: removed \(.*\) — .*backup alongside)$/\1/p')"
+nobackup="$(printf '%s\n' "$out" | grep '^apply: could not back up ')"
+
 frag=""; notes=""
 add_frag() { frag="${frag:+$frag · }$1"; }
 add_note() { notes="${notes}$1
@@ -119,6 +124,17 @@ TAKEN
     add_frag "styles: now from the $MC_STYLES_PLUGIN plugin"
     add_note "NOTE — shared output style(s) now load from the $MC_STYLES_PLUGIN plugin and this machine's copies were removed: $moved. Not the style in use${active:+ (that is '$active')}, so nothing else is needed."
   fi
+fi
+
+if [ -n "$kept" ]; then
+  add_note "NOTE — the text of these removed copies differed from the plugin's, so each was kept beside the original path as <name>.bak.<time>. Tell the user, since that backup may be the only copy of the text:
+$kept"
+fi
+
+if [ -n "$nobackup" ]; then
+  add_frag "styles: backup FAILED"
+  add_note "ACTION — a shared style change was not applied, because the copy here could not be backed up first. Nothing was lost, and it is tried again at every session start; the usual causes are a full disk or a folder that cannot be written. What apply.sh said:
+$(printf '%s\n' "$nobackup" | head -4)"
 fi
 
 # rc 3 = applied what it could and refused something. A refusal never resolves itself.
