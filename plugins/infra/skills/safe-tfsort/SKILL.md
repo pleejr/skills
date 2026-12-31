@@ -1,81 +1,50 @@
 ---
 name: safe-tfsort
-description: This skill should be used when sorting Terraform variables/outputs with tfsort, or when updating a Terraform module's variables.tf/outputs.tf. Wraps tfsort to alphabetically sort variable/output blocks WITHOUT losing comments — tfsort >=0.7.1 silently drops standalone and commented-out blocks, so use this instead of bare tfsort. Triggers: "sort variables", "run tfsort", "tfsort the variables file", "sort the module variables".
-version: 1.0.1
-summary: Wraps `tfsort` to alphabetically sort Terraform `variable`/`output` blocks without ever dropping comments or commented-out blocks (bare tfsort ≥0.7.1 silently loses them).
+description: This skill should be used when sorting Terraform variables or outputs with tfsort, or when editing a Terraform module's variables.tf or outputs.tf. Sorts the variable and output blocks alphabetically through a wrapper that refuses to write a file if any line would be lost, because some tfsort versions silently drop comments and commented-out blocks. Use it instead of bare tfsort. Triggers: "sort variables", "run tfsort", "tfsort the variables file", "sort the module variables".
+version: 2.0.0
+summary: Sort Terraform variable and output blocks alphabetically without losing a comment — a wrapper around tfsort that writes a file only when every line survives.
 ---
 
-# safe-tfsort
+# Sort Terraform blocks without losing comments
 
-Alphabetically sort Terraform `variable`/`output` blocks **without ever losing content.**
+**Use the wrapper, never bare `tfsort`.** Some versions, 0.7.1 among them, silently deleted commented-out blocks and section comments. Version 0.7.5 kept them in every layout tried on 2026-12-30, but the installed version differs between machines. The wrapper writes a file only when every line that is not blank survives.
 
-## Why this exists
+## 1. Run it
 
-`tfsort` (>=0.7.1) sorts blocks correctly but **silently deletes** content it can't
-attach to a retained block — commented-out `variable` blocks, section-header comments,
-and other standalone trivia. It has been observed stripping intentional commented-out
-placeholder blocks from a module's `variables_*.tf`. Bare `tfsort` is therefore unsafe
-to run unattended on real modules.
-
-## The guarantee
-
-**Content is never lost at the cost of sorting.** A file is written only if every
-non-blank line of the original is preserved *and* the result is valid HCL. The wrapper:
-
-1. Runs `tfsort` on a temp copy (the real file is never touched until the end).
-2. If tfsort's output preserves all content → writes it (canonical format).
-3. If tfsort dropped content → reconstructs a file using tfsort's **order** but each
-   block's **original leading comments**, so a dropped comment travels with the block
-   it preceded (its owning block).
-4. Re-verifies the reconstruction (a) loses no non-blank line and (b) is valid HCL
-   (`terraform fmt` when available, else a brace-balance check).
-5. If it still can't guarantee a lossless, valid sort → **reverts** (leaves the file
-   untouched) and reports the unrecoverable lines.
-
-## How to use
-
-Run the wrapper on the variables/outputs files. It accepts multiple paths.
+Format first. The wrapper compares lines exactly, so a file that was never formatted is reported as `REVERTED` for its spacing alone.
 
 ```bash
-S="${CLAUDE_SKILL_DIR}/scripts/tfsort_safe.py"   # this skill's bundled script; the install path differs per machine
-
-# Preview without writing:
-python3 $S --dry-run path/to/variables.tf
-
-# Sort in place (only writes when safe):
-python3 $S path/to/variables.tf path/to/outputs.tf
+S="${CLAUDE_SKILL_DIR}/scripts/tfsort_safe.py"
+terraform fmt path/to/variables.tf            # or: tofu fmt
+python3 "$S" --dry-run path/to/variables.tf   # show what would happen
+python3 "$S" path/to/variables.tf path/to/outputs.tf
 ```
 
-Across many module repos:
+For many modules, format them the same way, then:
 
 ```bash
-find . -maxdepth 3 -type f \( -name 'variables*.tf' -o -name 'outputs*.tf' \) -print0 \
-  | xargs -0 python3 $S
+find . -maxdepth 3 -type f \( -name 'variables*.tf' -o -name 'outputs*.tf' \) -print0 | xargs -0 python3 "$S"
 ```
 
-## Reading the output
+## 2. Read the result
 
-| Status | Meaning | Action |
-|--------|---------|--------|
+| Status | Meaning | Next step |
+|---|---|---|
 | `ok` | already sorted | none |
-| `sorted` | tfsort sorted it losslessly | none |
-| `restored` | tfsort would have dropped comments; they were reattached and preserved | review the recovered comments landed sensibly |
-| `REVERTED` | could not sort without losing content or producing invalid HCL; **file left unchanged** | tell the user, show the listed lines, and sort by hand if needed — **never** fall back to bare `tfsort`. |
-| `ERROR` | tfsort failed / file unreadable (e.g. original is invalid HCL) | report it; file untouched |
+| `sorted` | sorted, nothing lost | none |
+| `restored` | `tfsort` dropped comments, and the wrapper put them back with the block they preceded | check that each comment sits in the right place |
+| `REVERTED` | sorting would lose the listed lines, or give invalid HCL; **the file was left as it was** | see below |
+| `ERROR` | `tfsort` failed or the file could not be read, often because the HCL was already invalid | report it; the file was left as it was |
 
-Exit code is `0` only when every file was handled safely; `1` if any file was reverted
-or errored.
+It exits 0 when every file was handled, 1 when any was reverted or failed, and 2 when `tfsort` is missing.
 
-## When a file is REVERTED
+## 3. When a file is reverted
 
-Do **not** work around it by running bare `tfsort` — that is exactly the content loss
-this skill prevents. Instead: report the unrecoverable lines to the user, and either
-sort that file by hand (moving each block with its full leading comment block) or leave
-it unsorted and move on. A revert means the file's structure is something the wrapper
-won't sort safely (often a heredoc or unusual layout) — surface it rather than forcing it.
+1. If the listed lines differ only in spacing, run `terraform fmt` on the file and try again.
+2. Otherwise tell the user which lines are at risk. Sort the file by hand, moving each block with its own comments, or leave it unsorted.
 
-## Notes
+**Never run bare `tfsort` to get past a revert.** That loses exactly the lines it listed.
 
-- Part of the Terraform workflow; pair with the usual branch/PR conventions when committing.
-- The content-preservation guarantee is the point. If you ever change this skill, keep the
-  invariant: never write a file whose non-blank line multiset differs from the original.
+## If you change the wrapper
+
+Keep its one rule: never write a file whose lines, blank ones aside, differ from the original's. `scripts/test-tfsort-safe.sh` checks it.
