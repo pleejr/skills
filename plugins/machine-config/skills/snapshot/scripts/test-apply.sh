@@ -428,6 +428,7 @@ run --check --styles-only
 [ -f "$DST/Taken.md" ]; ck $? "takeover: --check removed nothing"
 run --styles-only
 [ ! -e "$DST/Taken.md" ]; ck $? "takeover: the untouched managed copy is removed"
+! ls "$DST"/Taken.md.bak.* >/dev/null 2>&1; ck $? "takeover: no backup when the plugin ships the same text"
 ! grep -q ' Taken.md$' "$MAN"; ck $? "takeover: its manifest row is gone"
 printf '%s' "$out" | grep -q '"outputStyle": "Taken" must become "craft:Taken"'; ck $? "takeover: prints the setting's new name"
 [ -f "$DST/Edited.md" ]; ck $? "takeover: an edited copy is left in place"
@@ -435,6 +436,20 @@ printf '%s' "$out" | grep -q "'Edited.md' -> left in place"; ck $? "takeover: an
 [ ! -e "$DST/Newer.md" ]; ck $? "takeover: the skills store is no longer copied"
 printf '%s' "$out" | grep -qE "'(Taken|Edited).md' is no longer in any shared store"; rc_inv=$?
 [ "$rc_inv" -ne 0 ]; ck $? "takeover: a taken-over style is not misreported as an orphan"
+# A promote records this machine's text as installed. Undo it in the store alone, and the copy
+# here is the only one with that text: removing it without a backup loses it.
+skstyle Promoted 'What the plugin ships.'
+printf -- '---\nname: Promoted\n---\n\nOnly on this machine.\n' > "$DST/Promoted.md"
+cp "$DST/Promoted.md" "$T/promoted.orig"
+sum="$(cksum < "$DST/Promoted.md" | tr -d ' ')"   # as lib.sh mc_sum
+printf '%s Promoted.md\n' "$sum" >> "$MAN"
+run --check --styles-only
+! ls "$DST"/Promoted.md.bak.* >/dev/null 2>&1; ck $? "takeover: --check makes no backup"
+run --styles-only
+[ ! -e "$DST/Promoted.md" ]; ck $? "takeover: a managed copy that differs from the plugin's is removed"
+cat "$DST"/Promoted.md.bak.* 2>/dev/null | cmp -s - "$T/promoted.orig"; ck $? "takeover: and its text is kept in a backup"
+printf '%s' "$out" | grep -q 'backup alongside'; ck $? "takeover: and says so"
+rm -f "$SK/Promoted.md" "$DST"/Promoted.md.bak.*
 cp "$T/settings.pre-craft" "$CLAUDE_CONFIG_DIR/settings.json"
 rm -f "$SK/Taken.md" "$SK/Edited.md" "$SK/Newer.md" "$DST/Edited.md"
 

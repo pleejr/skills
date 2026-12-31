@@ -482,8 +482,15 @@ if [ -n "$plugin_dir" ] && [ -f "$manifest" ] && [ -d "$styles_dst" ]; then
     if [ "$check_only" -eq 1 ]; then
       echo "apply: output style '$name' -> would be removed; the $MC_STYLES_PLUGIN plugin ships it as '$new_name'"
     else
+      # Installed and unedited is not the same as "the plugin has this text": after a promote
+      # that was undone in the store, this copy is the only one. Keep it when they differ.
+      kept=""
+      if ! cmp -s "$dst" "$plugin_dir/$name"; then
+        cp "$dst" "$dst.bak.$(date +%Y%m%d%H%M%S)" || { echo "apply: could not back up $dst; left in place" >&2; continue; }
+        kept=" (its text differed; backup alongside)"
+      fi
       rm -f "$dst" && mc_forget "$name"
-      echo "apply: removed $dst — the $MC_STYLES_PLUGIN plugin ships it as '$new_name'"
+      echo "apply: removed $dst — the $MC_STYLES_PLUGIN plugin ships it as '$new_name'$kept"
     fi
     echo "apply:   a setting of \"outputStyle\": \"${old_name:-${name%.md}}\" must become \"$new_name\""
   done < "$manifest"
