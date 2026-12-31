@@ -66,6 +66,11 @@ stub.unlink()
 gitless = fleet.is_trusted(str(plain / "sub"), trusted)
 os.environ["PATH"] = path
 
+said = io.StringIO()
+fleet.trusted_directories = lambda: None
+with contextlib.redirect_stderr(said):
+    fleet.warn_untrusted([("alpha", str(repo))])
+
 failed = False
 for name, ok in {
     "a repository's subfolder and worktree share its trust": trust["repo"] and trust["repo/sub"] and trust["tree"],
@@ -81,6 +86,7 @@ for name, ok in {
     "a folder that cannot be read is not trusted": not trust["plain/locked"] or os.getuid() == 0,
     "git is asked in English": translated,
     "without git nothing is trusted, and nothing crashes": not gitless,
+    "an unreadable list trusts nothing, and says so": "could not be read" in said.getvalue() and str(repo) in said.getvalue(),
     "a parent of a trusted folder does not": not trust["."],
     "one missing pid is named, with its pane": "beta: no pid" in teardown(111, None)
     and "--pane wE:p5" in teardown(111, None),

@@ -293,7 +293,8 @@ def is_trusted(directory, trusted):
 def warn_untrusted(specs):
     trusted = trusted_directories()
     if trusted is None:
-        return
+        print("note: claude's list of trusted directories could not be read, so none counts as trusted.", file=sys.stderr)
+        trusted = set()
     untrusted = sorted({directory for _, directory in specs if not is_trusted(directory, trusted)})
     if not untrusted:
         return
