@@ -7,6 +7,7 @@ The board only ever combines the two, so replacing either leaves the page alone.
 from dataclasses import dataclass
 
 WORKING, WAITING, BLOCKED, UNKNOWN = "working", "waiting", "blocked", "unknown"
+DISTILL, EXIT = "distill", "exit"
 
 
 class HostError(Exception):
@@ -60,5 +61,9 @@ class Reader:
         raise NotImplementedError
 
     def has_prompt(self, native_id, bookmark, text):
-        """Whether the person's prompt text was recorded after the bookmark."""
+        """Whether the person's prompt text, or slash command, was recorded after the bookmark."""
         raise NotImplementedError
+
+    def closing_step(self, text):
+        """The (DISTILL or EXIT, command to type) that closes a session whose last message is text, or None."""
+        return None

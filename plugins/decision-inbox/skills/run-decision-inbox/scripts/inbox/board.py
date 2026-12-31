@@ -7,7 +7,7 @@ import time
 from datetime import datetime
 
 from .cards import parse
-from .model import BLOCKED, WAITING, HostError, HostUnsure
+from .model import BLOCKED, EXIT, WAITING, HostError, HostUnsure
 
 ORDER = {"decision": 0, "blocked": 1, "action": 2, "idle": 3}
 LIMIT = 4000
@@ -39,10 +39,12 @@ class Board:
         if session.state == BLOCKED or message and message.dialog:
             return {**base, "message": "", "at": message.at if message else "", "kind": "blocked",
                     "question": "Waiting on a prompt in its terminal", "context": "", "options": [],
-                    "standing": [], "hardStop": False, "unconfirmed": False}
+                    "standing": [], "hardStop": False, "unconfirmed": False, "closing": None}
         if message is None or self._answered.get(session.id) == message.id:
             return None
+        step = reader.closing_step(message.text)
         return {**base, "message": message.id, "at": message.at, **parse(message.text),
+                "closing": step and step[0],
                 "unconfirmed": self._unconfirmed.get(session.id) == message.id}
 
     def cards(self):
@@ -57,14 +59,28 @@ class Board:
         text = text.strip()
         if not 0 < len(text) <= LIMIT or re.search(r"[\x00-\x08\x0b-\x1f\x7f]", text):
             raise Refused(400, f"Write an answer of 1 to {LIMIT} characters.")
+        # The prefix also stops a leading "/" or "-" from being read as a command or a flag.
+        return self._deliver(session_id, message_id, lambda session: f"My answer: {text}")
+
+    def close(self, session_id, message_id, step):
+        """Run the closing step the card offered: distill first, and exit only once that is done."""
+        def command(session):
+            reader = self.readers[session.agent]
+            message = reader.last_message(session.native_id)
+            offered = message and message.id == message_id and reader.closing_step(message.text)
+            if not offered or offered[0] != step:
+                raise Refused(409, "This session moved on. Read its card again first.")
+            return offered[1]
+        return self._deliver(session_id, message_id, command, leaves=step == EXIT)
+
+    def _deliver(self, session_id, message_id, compose, leaves=False):
         with self._sending:
             session = next((s for s in self.host.sessions() if s.id == session_id), None)
             card = session and self._card(session)
             # The session may have moved on since the page drew this card.
             if not card or card["kind"] == "blocked" or card["message"] != message_id:
                 raise Refused(409, "This session moved on. Read its card again before you answer.")
-            # The prefix also stops a leading "/" or "-" from being read as a command or a flag.
-            sent = f"My answer: {text}"
+            sent = compose(session)
             bookmark = self.readers[session.agent].bookmark(session.native_id)
             try:
                 # Written first, so nothing is ever sent without a trace.
@@ -79,7 +95,7 @@ class Board:
             except HostError as error:
                 self._outcome(session, message_id, sent, "failed")
                 raise Refused(502, f"Nothing was sent. {error}") from error
-            arrived = self._arrived(session, bookmark, sent)
+            arrived = self._gone(session) if leaves else self._arrived(session, bookmark, sent)
             # An unconfirmed card stays, since the session may still be waiting.
             (self._answered if arrived else self._unconfirmed)[session_id] = message_id
             self._outcome(session, message_id, sent, "arrived" if arrived else "unconfirmed" + unclear)
@@ -90,6 +106,18 @@ class Board:
         while time.monotonic() < deadline:
             if reader.has_prompt(session.native_id, bookmark, sent):
                 return True
+            time.sleep(0.2)
+        return False
+
+    def _gone(self, session):
+        """An exit is recorded nowhere, so it is confirmed by the session leaving the host."""
+        deadline = time.monotonic() + self.confirm_seconds
+        while time.monotonic() < deadline:
+            try:
+                if session.native_id not in {s.native_id for s in self.host.sessions()}:
+                    return True
+            except HostError:
+                pass  # An unreadable list proves nothing.
             time.sleep(0.2)
         return False
 

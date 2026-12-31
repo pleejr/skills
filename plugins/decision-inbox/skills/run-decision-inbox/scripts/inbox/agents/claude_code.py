@@ -4,13 +4,15 @@ import os
 import re
 from pathlib import Path
 
-from ..model import Message, Reader
+from ..model import DISTILL, EXIT, Message, Reader
 
 CHUNK = 512 * 1024
 # Recorded as "user", but written by the harness: slash commands, "!" commands and notices.
 HARNESS = re.compile(r"\s*<(?:command-|local-command-|bash-|task-notification|system-reminder)")
-
-
+COMMAND = re.compile(r"<command-name>(.*?)</command-name>(?:\s*<command-args>(.*?)</command-args>)?", re.S)
+# The verdict that ends wiki-engine's distill skill, on a line of its own.
+DISTILLED = re.compile(r"^[\s*>`-]*SAFE TO CLOSE\s*[—–-]", re.M)
+NOT_DISTILLED = re.compile(r"^[\s*>`-]*NOT SAFE TO CLOSE\b", re.M)
 PASTED = re.compile(r"</?pasted_content[^>]*>")
 
 
@@ -27,9 +29,19 @@ def person_text(entry):
     return None if HARNESS.match(content or "") else (content or "")
 
 
+def command_text(entry):
+    """The slash command the person ran, with its arguments, or None."""
+    content = (entry.get("message") or {}).get("content")
+    if entry.get("type") != "user" or entry.get("isSidechain") or entry.get("isMeta") or not isinstance(content, str):
+        return None
+    found = HARNESS.match(content) and COMMAND.search(content)
+    return f"{found[1]} {found[2] or ''}".strip() if found else None
+
+
 class ClaudeCode(Reader):
     def __init__(self, config=None):
-        self.projects = Path(config or os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+        config = Path(config or os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+        self.projects, self.plugins = config / "projects", config / "plugins" / "installed_plugins.json"
         self._paths, self._seen = {}, {}
 
     def _path(self, native_id):
@@ -64,12 +76,22 @@ class ClaudeCode(Reader):
             file.seek(bookmark)
             for line in file:
                 try:
-                    typed = person_text(json.loads(line))
+                    entry = json.loads(line)
+                    typed = person_text(entry) or command_text(entry)
                 except ValueError:
                     continue
                 if typed and wanted == " ".join(PASTED.sub(" ", typed).split()):
                     return True
         return False
+
+    def closing_step(self, text):
+        if DISTILLED.search(text) and not NOT_DISTILLED.search(text):
+            return EXIT, "/exit"
+        try:
+            installed = '"wiki-engine@' in self.plugins.read_text(encoding="utf-8")
+        except OSError:
+            installed = False
+        return (DISTILL, "/wiki-engine:distill") if installed else None
 
     def _read(self, path, size):
         """Read back from the end, further only when the answer is not there yet."""

@@ -63,7 +63,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         part = self.part()
-        if part not in ("answer", "focus", "stop"):
+        if part not in ("answer", "close", "focus", "stop"):
             return self.reply(404, {"error": "Not found"})
         if (self.headers.get("Origin") != "http://" + self.headers.get("Host", "")
                 or self.headers.get("Content-Type") != "application/json"):
@@ -76,7 +76,8 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= 50_000:
                 raise ValueError
             data = json.loads(self.rfile.read(size))
-            fields = [data[k] for k in (("session", "message", "text") if part == "answer" else ("session",))]
+            names = {"answer": ("session", "message", "text"), "close": ("session", "message", "step")}
+            fields = [data[k] for k in names.get(part, ("session",))]
             if not all(isinstance(f, str) for f in fields):
                 raise ValueError
         except (ValueError, KeyError, TypeError):
@@ -84,6 +85,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if part == "answer":
                 return self.reply(200, {"arrived": self.board.answer(*fields)})
+            if part == "close":
+                return self.reply(200, {"arrived": self.board.close(*fields)})
             if fields[0] not in {s.id for s in self.board.host.sessions()}:
                 return self.reply(409, {"error": "That session is gone."})
             self.board.host.focus(fields[0])

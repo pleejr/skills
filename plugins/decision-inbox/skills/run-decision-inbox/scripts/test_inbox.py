@@ -251,6 +251,45 @@ class Answering(Case):
         self.add(user("go on"), tool("a", "ask"), tool("b", "bash"), done)
         self.assertEqual(self.board.cards()["cards"][0]["kind"], "blocked")
 
+    def distillable(self, text=ASK):
+        (self.root / "plugins").mkdir(exist_ok=True)
+        (self.root / "plugins" / "installed_plugins.json").write_text('{"plugins": {"wiki-engine@x": []}}')
+        self.write(user("go"), assistant("m1", text))
+        return self.board.cards()["cards"][0]["closing"]
+
+    def test_exit_replaces_distill_only_after_the_verdict(self):
+        self.assertIsNone(self.board.cards()["cards"][0]["closing"])  # No wiki-engine, no Distill.
+        self.assertEqual(self.distillable(), "distill")
+        for text in ("SAFE TO CLOSE — distilled 2 note(s).", "Done.\n\n**SAFE TO CLOSE — nothing outstanding.**"):
+            self.assertEqual(self.distillable(text), "exit", text)
+        for text in ("NOT SAFE TO CLOSE — 1 outstanding:", "It ends with `SAFE TO CLOSE` when done.",
+                     "SAFE TO CLOSE — was the old verdict.\nNOT SAFE TO CLOSE — 1 outstanding"):
+            self.assertEqual(self.distillable(text), "distill", text)
+
+    def test_distill_runs_the_command_and_is_confirmed(self):
+        self.distillable()
+        self.host.on_send = lambda text: self.add(user(
+            f"<command-message>x</command-message>\n<command-name>{text}</command-name>"))
+        self.assertTrue(self.board.close("p1", "m1", "distill"))
+        self.assertEqual(self.host.sent, [("p1", "/wiki-engine:distill")])
+        self.assertEqual(self.board.cards()["cards"], [])
+
+    def test_exit_is_refused_before_distill_or_on_an_old_card(self):
+        self.distillable()
+        for message, step in (("m1", "exit"), ("old", "distill"), ("m1", "rm")):
+            with self.assertRaises(Refused):
+                self.board.close("p1", message, step)
+        self.assertEqual(self.host.sent, [])
+
+    def test_exit_is_confirmed_by_the_session_leaving(self):
+        self.distillable("SAFE TO CLOSE — done.")
+        self.host.on_send = None  # Claude Code records no entry for /exit.
+        self.assertFalse(self.board.close("p1", "m1", "exit"))  # Still there, so not confirmed.
+        self.assertTrue(self.board.cards()["cards"][0]["unconfirmed"])
+        self.host.on_send = lambda text: setattr(self.host, "sessions", lambda: [])
+        self.assertTrue(self.board.close("p1", "m1", "exit"))
+        self.assertEqual(self.host.sent[-1], ("p1", "/exit"))
+
     def test_blocked_card_offers_no_answer(self):
         self.host.state = BLOCKED
         self.assertEqual(self.board.cards()["cards"][0]["kind"], "blocked")
