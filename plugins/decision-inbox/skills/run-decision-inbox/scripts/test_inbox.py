@@ -119,6 +119,11 @@ class Cards(unittest.TestCase):
         self.assertEqual(titles("- **Both**: x\n- **One**: y\n\n1. **Import**: z\n2. **Clean**: w"), ["Both", "One"])
         self.assertEqual(titles("1. Merge\n2. Wait\n\nThen I will:\n1. Tag\n3. Close"), ["Merge", "Wait"])
 
+    def test_a_table_or_second_paragraph_is_not_the_question(self):
+        card = parse("**Decision:** Which?\n\nMore about it.\n| a | b |\n|---|---|\n\n1. **A**\n2. **Autonomous**\n3. **B**")
+        self.assertEqual((card["question"], [o["title"] for o in card["options"]]), ("Which?", ["A", "B"]))
+        self.assertIn("More about it.\n| a | b |", card["context"])
+
     def test_details_and_plain_bullets_are_kept(self):
         card = parse("**Decision:** Which?\n1. **Delete** .env\n2. **Keep** ...")
         self.assertEqual([o["detail"] for o in card["options"]], [".env", "..."])
@@ -236,6 +241,15 @@ class Answering(Case):
         with self.assertRaises(Refused):
             self.board.answer("p1", "m2", "yes")
         self.assertEqual(self.host.sent, [])
+
+    def test_a_dialog_beside_a_finished_tool(self):
+        def tool(uuid, tool_id):
+            entry = assistant(uuid, "", "m2")
+            entry["message"]["content"] = [{"type": "tool_use", "id": tool_id}]
+            return entry
+        done = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "bash"}]}}
+        self.add(user("go on"), tool("a", "ask"), tool("b", "bash"), done)
+        self.assertEqual(self.board.cards()["cards"][0]["kind"], "blocked")
 
     def test_blocked_card_offers_no_answer(self):
         self.host.state = BLOCKED

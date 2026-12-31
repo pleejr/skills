@@ -44,7 +44,7 @@ def is_standing(title):
 
 def follows(options, mark):
     """The options are one list: the same kind of marker throughout, and numbers that count up."""
-    marks = [o["mark"] for o in options if not is_standing(o["title"])]
+    marks = [o["mark"] for o in options if o["mark"] or not is_standing(o["title"])]
     if not marks:
         return True
     return int(mark) == int(marks[-1]) + 1 if mark and marks[-1] else mark == marks[-1]
@@ -70,7 +70,7 @@ def parse(text):
             options[-1]["detail"] = (options[-1]["detail"] + " " + line.strip()).strip()
         elif options and line and not (fenced or ended or closed or gap or ITEM.match(line)):
             options[-1]["detail"] = (options[-1]["detail"] + " " + line.strip()).strip()
-        elif options or rest or fenced or ITEM.match(line):
+        elif options or rest or fenced or ITEM.match(line) or line.startswith("|") or (question and gap):
             rest.append(line)
             closed = closed or bool(options and line and not fenced)
         elif line:

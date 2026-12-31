@@ -88,7 +88,7 @@ class ClaudeCode(Reader):
     @staticmethod
     def _scan(lines, whole):
         """(True, message or None) once the last turn is settled, (False, None) to read further."""
-        parts, first, returned = [], None, False
+        parts, first, returned = [], None, set()
         for line in reversed(lines):
             if b'"assistant"' not in line and b'"user"' not in line:
                 continue
@@ -101,11 +101,10 @@ class ClaudeCode(Reader):
                 continue
             message = entry.get("message") or {}
             content = message.get("content")
-            if isinstance(content, list) and any(b.get("type") == "tool_result" for b in content):
-                returned = True
+            blocks = content if isinstance(content, list) else []
+            returned.update(b.get("tool_use_id") for b in blocks if b.get("type") == "tool_result")
             if kind == "assistant":
-                if not first and not returned and isinstance(content, list) \
-                        and any(b.get("type") == "tool_use" for b in content):
+                if not first and any(b.get("type") == "tool_use" and b.get("id") not in returned for b in blocks):
                     return True, Message(entry.get("uuid", ""), "", entry.get("timestamp", ""), dialog=True)
                 text = "".join(b.get("text", "") for b in content if b.get("type") == "text") \
                     if isinstance(content, list) else (content or "")
