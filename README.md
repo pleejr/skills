@@ -69,7 +69,7 @@ Skills live under `plugins/<plugin>/skills/<name>/SKILL.md`, one plugin per fami
 
 | Skill | What it does |
 |-------|--------------|
-| [`statusline`](plugins/statusline/skills/statusline/SKILL.md) | A status line showing model, directory, context bands, the 5h/7d subscription windows, a spinner while shell work runs, the idle timer, and an opt-in AWS SSO session clock — plus the wiring script a plugin needs because Claude Code allows only one statusLine and no plugin can provide it. |
+| [`statusline`](plugins/statusline/skills/statusline/SKILL.md) | Install, explain, fix, or remove the plugin's status line — context and usage in colored bands, running shell work, the idle timer, and an optional AWS SSO clock. |
 <!-- skills:end -->
 
 ## Install
