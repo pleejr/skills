@@ -61,7 +61,7 @@ if [ "$remove" -eq 1 ]; then
   new="$(jq --arg c "$cmd" '
     if (.hooks.SessionEnd? | type) == "array" then
       .hooks.SessionEnd |= map(
-        if (.hooks? | type) == "array" then
+        if type == "object" and (.hooks | type) == "array" then
           .hooks |= map(select(.command != $c and ((.command // "") | endswith("/machine-config/scripts/autosave.sh") | not)))
           | select((.hooks | length) > 0)
         else . end)

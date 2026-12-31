@@ -50,6 +50,15 @@ out="$(PATH="$T/nocp:$PATH" run "$here/restore.sh" --from OldMac)"
 check "a refused settings.json is not rewritten later" 'cmp -s "$C/settings.json" "$T/before.json" && grep -q "marketplaces not checked" <<<"$out"'
 chmod 555 "$C"; out="$(run "$here/remote-marketplaces.sh")"; code=$?; chmod 755 "$C"
 check "marketplaces: a failed write leaves it whole"  '[ "$code" != 0 ] && cmp -s "$C/settings.json" "$T/before.json" && grep -q "could not write" <<<"$out"'
+chmod 444 "$C/settings.json"; out="$(run "$here/remote-marketplaces.sh")"; code=$?
+check "marketplaces: a read-only file is refused"     '[ "$code" != 0 ] && cmp -s "$C/settings.json" "$T/before.json" && grep -q "read-only" <<<"$out"'
+chmod 644 "$C/settings.json"; cp "$T/before.json" "$O/settings.json"; chmod 555 "$C"
+out="$(run "$here/restore.sh" --from OldMac)"; code=$?; chmod 755 "$C"; echo '{"model":"old"}' >"$O/settings.json"
+check "and restore does not call that complete"       '[ "$code" = 4 ] && grep -q "^  the plugin marketplaces" <<<"$out"'
+mkdir -p "$C/plugins"; sed 's/^{"extraKnownMarketplaces"://; s/}$//' "$T/before.json" >"$C/plugins/known_marketplaces.json"; chmod 444 "$C/plugins/known_marketplaces.json"
+run "$here/remote-marketplaces.sh" >/dev/null
+check "marketplaces: a second run still sees the work" 'run "$here/remote-marketplaces.sh" --check >/dev/null; [ $? = 1 ]'
+rm -rf "$C/plugins"
 chmod 640 "$C/settings.json"; run "$here/remote-marketplaces.sh" >/dev/null
 check "marketplaces: CONTROL, it writes, same mode"   'grep -q someone/mkt "$C/settings.json" && [ "$(ls -l "$C/settings.json" | cut -c1-10)" = "-rw-r-----" ]'
 # A rename that succeeds and still reports a failure: the backup is then the only old text.
@@ -86,6 +95,8 @@ check "install: and removes it"                     '! wired && grep -q mine "$C
 echo '{"hooks":{"SessionEnd":[{"matcher":"x"}]}}' >"$C/settings.json"; run "$here/install.sh" >/dev/null
 run "$here/install.sh" --remove >/dev/null; code=$?
 check "install: an entry without hooks is kept"     '[ "$code" = 0 ] && ! wired && [ "$(jq -c .hooks.SessionEnd "$C/settings.json")" = "[{\"matcher\":\"x\"}]" ]'
+echo '{"hooks":{"SessionEnd":["x",5]}}' >"$C/settings.json"; run "$here/install.sh" --remove >/dev/null
+check "install: and so is one that is no object"    '[ "$(jq -c .hooks.SessionEnd "$C/settings.json")" = "[\"x\",5]" ]'
 for bad in "" "[]" '{"hooks":"x"}'; do
   printf '%s' "$bad" >"$C/settings.json"; out="$(run "$here/install.sh")"; code=$?
   check "install: says it cannot edit '$bad'"       '[ "$code" = 2 ] && [ "$(cat "$C/settings.json")" = "$bad" ] && ! grep -q "already present" <<<"$out"'

@@ -134,7 +134,9 @@ if printf '%s' "$failed" | grep -x '  settings.json' >/dev/null; then
 elif [ "$dry" -eq 1 ]; then
   CLAUDE_CONFIG_DIR="$src" "$here/remote-marketplaces.sh" --repos "$src/repos.txt" --dry-run
 else
-  "$here/remote-marketplaces.sh" --repos "$src/repos.txt"
+  "$here/remote-marketplaces.sh" --repos "$src/repos.txt" \
+    || failed="$failed  the plugin marketplaces in settings.json
+"
 fi
 
 echo
