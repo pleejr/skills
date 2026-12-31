@@ -11,7 +11,7 @@ fails to trigger is reported as INSTRUMENT FAILURE, never as a description resul
                   and name the skill outright. `controlled` (a further probe, no Skill
                   call) is a pass.
 """
-import argparse, json, os, pathlib, re, shutil, subprocess, sys, tempfile
+import argparse, json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 CONFIG_DIR = pathlib.Path(os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"))
@@ -290,6 +290,22 @@ def evaluate(skill_name, eval_set, model, runs, workers, timeout, cwd):
     return results
 
 
+def candidate_text(text, name, desc=None):
+    """SKILL.md with its name, and its description when given, replaced in place.
+
+    Every other key is kept, and so is a description folded over several lines: the
+    candidate must differ from the installed skill only in what is being scored.
+    """
+    fm, body = text.split("---", 2)[1:]
+    keys = re.split(r"(?m)^(?=[A-Za-z_][\w-]*:)", fm)
+    for i, block in enumerate(keys):
+        if block.startswith("name:"):
+            keys[i] = f"name: {name}\n"
+        elif block.startswith("description:") and desc:
+            keys[i] = f"description: {desc}\n"
+    return "---" + "".join(keys) + "---" + body
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--skill", required=True, help="<plugin>:<name> for a plugin skill, or a bare user-level name")
@@ -317,31 +333,60 @@ def main():
     live = resolve_live(a.skill)
     if not (live / "SKILL.md").is_file():
         sys.exit(f"trigger_eval: no SKILL.md at {live}")
-    parked = None
     tmpdir = tempfile.mkdtemp(prefix="trigger-eval-")
+    backup = pathlib.Path(tmpdir) / "backup"
+    swapped = False
     target = a.skill
     if a.as_name:
         target = (a.skill.split(":")[0] + ":" if ":" in a.skill else "") + a.as_name
     staged = live.parent / a.as_name if a.as_name else live
     if a.as_name and staged.exists():
         sys.exit(f"trigger_eval: {staged} already exists — a candidate name must be unused")
+
+    def cleanup():
+        """Put the installed skill back, and trust it only once its SKILL.md is there."""
+        nonlocal swapped
+        keep = False
+        if swapped:
+            for d in {staged, live}:
+                if os.path.islink(d):
+                    os.unlink(d)
+                else:
+                    shutil.rmtree(d, ignore_errors=True)
+            shutil.copytree(str(backup), str(live), symlinks=True)
+            swapped = False
+            if not (live / "SKILL.md").is_file():
+                print(f"trigger_eval: RESTORE FAILED — {live} has no SKILL.md; backup kept at {backup}", file=sys.stderr)
+                keep = True
+        if not keep:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+    def killed(signum, _frame):
+        # `finally` does not run on a signal, and unwinding would wait for every
+        # running query, so restore here and leave at once.
+        cleanup()
+        os._exit(128 + signum)
+
+    for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(s, killed)
     try:
         if a.description or a.as_name:
-            fm, body = (live / "SKILL.md").read_text().split("---", 2)[1:]
-            parked = pathlib.Path(tmpdir) / "parked"
-            shutil.move(str(live), str(parked))
-            # A restore that is only trusted once left a plugin's installed copy as a
-            # dangling symlink, so keep a second copy and verify the restore against it.
-            backup = pathlib.Path(tmpdir) / "backup"
-            shutil.copytree(str(parked), str(backup), symlinks=True)
+            # The backup is complete before anything installed is touched.
+            shutil.copytree(str(live), str(backup), symlinks=True)
+            text = (live / "SKILL.md").read_text()
+            swapped = True
+            if os.path.islink(live):
+                os.unlink(live)
+            else:
+                shutil.rmtree(live)
             # Copy the whole skill, not just SKILL.md, so a body that names its own
             # scripts still resolves under the candidate name.
-            shutil.copytree(str(parked), str(staged))
-            desc = a.description or re.search(r"(?m)^description: (.*)$", fm).group(1)
+            shutil.copytree(str(backup), str(staged), symlinks=True)
             (staged / "SKILL.md").write_text(
-                f"---\nname: {target.split(':')[-1]}\ndescription: {desc}\n---{body}")
+                candidate_text(text, target.split(":")[-1], a.description))
 
-        cwd = tempfile.mkdtemp(prefix="trigger-eval-cwd-")
+        cwd = os.path.join(tmpdir, "cwd")
+        os.mkdir(cwd)
         out = {"skill": target, "renamed_from": a.skill if a.as_name else None,
                "description_source": "candidate" if a.description else "installed"}
 
@@ -403,18 +448,7 @@ def main():
         print(json.dumps(out, indent=1))
         return 0
     finally:
-        if parked:
-            shutil.rmtree(staged, ignore_errors=True)
-            if os.path.islink(staged):
-                os.unlink(staged)
-            if os.path.lexists(live):
-                os.unlink(live) if os.path.islink(live) else shutil.rmtree(live, ignore_errors=True)
-            shutil.copytree(str(backup), str(live), symlinks=True)
-            if not (live / "SKILL.md").is_file():
-                print(f"trigger_eval: RESTORE FAILED — {live} has no SKILL.md; backup kept at {backup}", file=sys.stderr)
-                tmpdir = None
-        if tmpdir:
-            shutil.rmtree(tmpdir, ignore_errors=True)
+        cleanup()
 
 
 if __name__ == "__main__":

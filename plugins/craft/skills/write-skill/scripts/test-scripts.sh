@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Fixture pass for trigger_eval.py and rename_sweep.py. A stub stands in for `claude`, so
+# it costs nothing and touches no installed skill. Run from anywhere: scripts/test-scripts.sh
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT; fail=0
+ok()  { echo "  ok   $1"; }
+bad() { echo "  FAIL $1"; fail=1; }
+has() { grep -qF -- "$2" "$1" 2>/dev/null; }
+
+mkdir -p "$T/bin" "$T/cfg/skills/demo-skill" "$T/tmp"
+SKILL="$T/cfg/skills/demo-skill/SKILL.md"; SNAP="$T/snap"
+printf -- '---\nname: demo-skill\ndescription: >-\n  Real folded description\n  second line.\nallowed-tools: Bash\n---\nbody\n' > "$SKILL"
+cp "$SKILL" "$T/original"
+printf '[{"query":"q","should_trigger":true}]' > "$T/set.json"
+# The stub records the SKILL.md a session would have loaded, then reports a Skill call.
+cat > "$T/bin/claude" <<'S'
+#!/bin/sh
+cat "$CLAUDE_CONFIG_DIR"/skills/*/SKILL.md > "$SNAP"
+[ -n "${HANG:-}" ] && exec sleep 5
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"%s"}}]}}\n{"type":"result"}\n' "$ROUTED"
+S
+chmod +x "$T/bin/claude"
+ev() { env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED="$ROUTED" HANG="${HANG:-}" \
+       python3 "$HERE/trigger_eval.py" --skill demo-skill --eval-set "$T/set.json" --runs 1 "$@"; }
+
+echo "trigger_eval.py"
+ROUTED=demo-skill; out="$(ev)"
+case "$out" in *'"passed": 1'*) ok "an installed skill is scored";; *) bad "installed run: $out";; esac
+ROUTED=other-skill; out="$(ev)"
+case "$out" in *'"instrument": "FAILURE"'*) ok "a control that routes elsewhere refuses to score";; *) bad "control miss was scored: $out";; esac
+ROUTED=new-demo; ev --as-name new-demo >/dev/null
+has "$SNAP" "Real folded description" && ok "--as-name keeps a folded description" || bad "folded description lost: $(head -3 "$SNAP" | tr '\n' '|')"
+has "$SNAP" "name: new-demo" && ok "--as-name installs the candidate name" || bad "candidate name absent"
+ROUTED=demo-skill; ev --description "CANDIDATE TEXT" >/dev/null
+has "$SNAP" "description: CANDIDATE TEXT" && ! has "$SNAP" "Real folded" && ok "--description replaces the whole old description" || bad "candidate description wrong"
+has "$SNAP" "allowed-tools: Bash" && ok "a candidate keeps the other frontmatter keys" || bad "allowed-tools dropped from the candidate"
+cmp -s "$SKILL" "$T/original" && ok "the installed skill is restored after a run" || bad "skill not restored"
+[ -z "$(ls -A "$T/tmp")" ] && ok "no temporary directories are left behind" || bad "left in TMPDIR: $(ls "$T/tmp" | tr '\n' ' ')"
+rm -f "$SNAP"; HANG=1; ( exec env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED=x HANG=1 \
+  python3 "$HERE/trigger_eval.py" --skill demo-skill --eval-set "$T/set.json" --runs 1 --description KILLED ) >/dev/null 2>&1 & pid=$!
+for _ in $(seq 50); do [ -s "$SNAP" ] && break; sleep 0.1; done
+has "$SNAP" KILLED && ok "(the run was killed while the candidate was installed)" || bad "the kill test never saw the candidate"
+kill -TERM "$pid"; wait "$pid" 2>/dev/null
+cmp -s "$SKILL" "$T/original" && ok "a killed run restores the installed skill" || bad "SIGTERM left the candidate installed"
+
+echo "rename_sweep.py"
+for d in repo repo/.worktrees/other; do
+  mkdir -p "$T/$d/bin"; ln -s ../skills/old-one/scripts/f.sh "$T/$d/bin/f"; echo 'See `old-one`.' > "$T/$d/note.md"
+done
+printf '[{"plugin":"p","old":"old-one","new":"new-one"}]' > "$T/map.json"
+python3 "$HERE/rename_sweep.py" --map "$T/map.json" --root "$T/repo" --apply >/dev/null
+[ "$(readlink "$T/repo/bin/f")" = ../skills/new-one/scripts/f.sh ] && has "$T/repo/note.md" '`new-one`' && ok "text and symlinks are rewritten" || bad "the sweep missed a reference"
+[ "$(readlink "$T/repo/.worktrees/other/bin/f")" = ../skills/old-one/scripts/f.sh ] && has "$T/repo/.worktrees/other/note.md" '`old-one`' \
+  && ok "another worktree under the root is left alone" || bad "the sweep rewrote a symlink in another worktree"
+python3 "$HERE/rename_sweep.py" --map "$T/map.json" --root "$T/repo" >/dev/null && ok "a swept tree reports nothing left" || bad "exact hits remain after --apply"
+[ "$fail" = 0 ] && echo "all passed" || { echo "FAILED"; exit 1; }
