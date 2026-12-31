@@ -256,15 +256,54 @@ bad "a catalog without a plugin list is not checked, and drops nothing" '{"name"
 bad "one malformed entry is not checked, and the others still are" \
   '{"name":"mk","plugins":[{"name":["x"]},{"name":"ver","source":"./plugins/ver"},{"name":"unv","source":{"source":"github","repo":7}},{"name":"gone","source":"./plugins/other"}]}' 'unv@mk (could not be read'
 if printf '%s' "$out" | grep -q 'ver@mk 1.0.0 → 1.1.0'; then ck 0 "and the outdated plugin beside it is still named"; else ck 1 "lost ver@mk: $out"; fi
-printf '[1]\n' > "$M/plugins/ver/.claude-plugin/plugin.json"
-bad "a plugin manifest that is a list does not stop the check" '{"name":"mk","plugins":[{"name":"ver","source":"./plugins/ver"},{"name":"unv","source":"./plugins/unv"},{"name":"gone","source":"./plugins/other"}]}' 'plugins: '
+for mf in '[1]' '{nope' '{"version":{}}' '' $'\xff'; do
+printf '%s\n' "$mf" > "$M/plugins/ver/.claude-plugin/plugin.json"
+bad "a damaged plugin.json is not checked, never outdated: '$mf'" '{"name":"mk","plugins":[{"name":"ver","source":"./plugins/ver"},{"name":"unv","source":"./plugins/unv"},{"name":"gone","source":"./plugins/other"}]}' 'ver@mk (damaged '
+if printf '%s' "$out" | grep -q 'ver@mk .*→'; then ck 1 "offered as an update: $out"; else ck 0 "and is not offered as an update"; fi
+done
+bad "a damaged version in the catalog is not checked" '{"name":"mk","plugins":[{"name":"ver","version":["1"],"source":{"source":"github","repo":"x/cg"}},{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk (damaged version'
+for en in '{"nmae":"ver"}' '"ver"' '{"name":["ver"]}'; do
+bad "a damaged entry does not read as a dropped plugin: $en" '{"name":"mk","plugins":['"$en"',{"name":"unv","source":"./plugins/unv"}]}' 'ver@mk (not found in a catalog with damaged entries'
+done
 manifest "$M/plugins/ver" ver 1.1.0
 catalog "$M" '[{"name":"ver","source":"./plugins/ver"},{"name":"unv","source":"./plugins/unv"},{"name":"other","source":"./plugins/other"}]'
 commit "$M" back >/dev/null; publish "$M"
-for st in '[]' '{"mk":5,"dir":[]}' '{"mk":{"stamp":"x"},"dir":{"stamp":null,"upstream":7}}'; do
+for st in '[]' '{"mk":5,"dir":[]}' '{"mk":{"stamp":"x"},"dir":{"stamp":null,"upstream":7}}' '{"mk":{"stamp":NaN},"dir":{"stamp":Infinity}}' "{\"mk\":{\"stamp\":1$(printf '0%.0s' $(seq 400))}}"; do
   printf '%s\n' "$st" > "$DATA/state.json"; out="$(run | msg)"
   if printf '%s' "$out" | grep -q 'ver@mk 1.0.0 → 1.1.0' && ! printf '%s' "$out" | grep -q 'could not be read'; then ck 0 "a damaged state.json is replaced: $st"; else ck 1 "state $st: $out $(tail -1 "$T/err")"; fi
 done
+# The same with a recent stamp and the right source, which nothing else would look up again.
+# "dir" is behind its upstream by now, and only a lookup can say so.
+for kv in 'upstream=7' 'error=["x"]'; do
+  PLUGIN_UPDATES_INTERVAL=0 run >/dev/null
+  python3 - "$DATA/state.json" "$kv" <<'P'
+import json,sys
+p=sys.argv[1]; k,v=sys.argv[2].split("=",1); d=json.load(open(p)); d["dir"][k]=json.loads(v); json.dump(d,open(p,"w"))
+P
+  out="$(run | msg)"
+  if printf '%s' "$out" | grep -q 'dir marketplace clone is behind'; then ck 0 "a damaged entry is looked up again inside the interval: $kv"; else ck 1 "state $kv: $out $(tail -1 "$T/err")"; fi
+done
+# A clone whose own catalog is damaged, and whose upstream has the fix: the pull is still named.
+git -C "$D" update-ref refs/keep HEAD; echo '{nope' > "$D/.claude-plugin/marketplace.json"; commit "$D" broken >/dev/null
+out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
+if printf '%s' "$out" | grep -q 'dir (no readable catalog)' && printf '%s' "$out" | grep -q "git -C $D pull --ff-only"; then ck 0 "a damaged catalog does not hide that the clone is behind"; else ck 1 "pull lost: $out"; fi
+git -C "$D" reset -q --hard refs/keep
+# An external lookup that raises is still not checked in the next session.
+cp "$T/src/ext/.claude-plugin/marketplace.json" "$T/ext.keep"
+catalog "$T/src/ext" '[{"name":"cg","source":{"source":"git","url":5}},{"name":"uext","source":{"source":"github","repo":"x/unv-ext"}}]'
+commit "$T/src/ext" bad-url >/dev/null; publish "$T/src/ext"; PLUGIN_UPDATES_INTERVAL=0 run >/dev/null
+out="$(run | msg)"
+if printf '%s' "$out" | grep -q 'cg@ext (could not be read'; then ck 0 "an external lookup that raised is not current in the next session"; else ck 1 "second session: $out"; fi
+cp "$T/ext.keep" "$T/src/ext/.claude-plugin/marketplace.json"; commit "$T/src/ext" back >/dev/null; publish "$T/src/ext"
+# A damaged source in Claude Code's own list, and a data folder that cannot be written.
+cp "$G/plugins/known_marketplaces.json" "$T/known.bad"
+sed -i.bak 's|"directory","path":"[^"]*"|"directory","path":5|' "$G/plugins/known_marketplaces.json"
+out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
+if printf '%s' "$out" | grep -q 'ver@mk 1.0.0 → 1.1.0' && printf '%s' "$out" | grep -q 'not checked.*dir ('; then ck 0 "a damaged marketplace source does not stop the others"; else ck 1 "known: $out $(tail -1 "$T/err")"; fi
+cp "$T/known.bad" "$G/plugins/known_marketplaces.json"; rm -f "$G/plugins/known_marketplaces.json.bak"
+echo x > "$T/notadir"
+out="$(CLAUDE_PLUGIN_DATA="$T/notadir" run | msg)"
+if printf '%s' "$out" | grep -q "mk (local error: .*$T/notadir"; then ck 0 "a local disk error is named as one, with its path"; else ck 1 "disk: $out $(tail -1 "$T/err")"; fi
 
 # 7h — a plugin that IS the marketplace repository ("./"), versioned and not.
 RT="$T/src/root"; newrepo "$RT"; manifest "$RT" rp 1.0.0; catalog "$RT" '[{"name":"rp","source":"./"}]'
@@ -275,6 +314,8 @@ root() { printf '{"version":2,"plugins":{"rp@root":[{"scope":"user","version":"%
 root 1.0.0; if printf '%s' "$out" | grep -q 'plugins: 1 current'; then ck 0 "a plugin at the repository root is current at its version"; else ck 1 "root, versioned: $out"; fi
 manifest "$RT" rp 1.1.0; commit "$RT" bump >/dev/null; publish "$RT"
 root 1.0.0; if printf '%s' "$out" | grep -q 'rp@root 1.0.0 → 1.1.0'; then ck 0 "and outdated when its version moves"; else ck 1 "root, bumped: $out"; fi
+catalog "$RT" '[{"name":"rp","source":"."}]'; commit "$RT" dot >/dev/null; publish "$RT"
+root 1.0.0; if printf '%s' "$out" | grep -q 'rp@root 1.0.0 → 1.1.0'; then ck 0 "and the same when its source is a bare dot"; else ck 1 "root, dot: $out"; fi
 manifest "$RT" rp; R0="$(commit "$RT" unversioned)"; publish "$RT"
 root "${R0:0:12}"; if printf '%s' "$out" | grep -q 'plugins: 1 current'; then ck 0 "an unversioned root plugin is current at its commit"; else ck 1 "root, unversioned: $out"; fi
 echo x > "$RT/f"; commit "$RT" change >/dev/null; publish "$RT"

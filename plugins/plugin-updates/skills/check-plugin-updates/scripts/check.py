@@ -25,6 +25,7 @@ Env:   PLUGIN_UPDATES_CHECK=0     disable (silent, no lookup)
 """
 import datetime
 import json
+import math
 import os
 import re
 import subprocess
@@ -151,22 +152,24 @@ def external(ident, src, state, due):
     if due:
         st["stamp"] = time.time()
         st["error"] = None  # present on success too: an entry without it predates this record
-        if min(8.0, remaining()) <= 1:
-            st["error"] = "out of time"
-        else:
-            if not os.path.isdir(mirror):
-                os.makedirs(os.path.dirname(mirror), exist_ok=True)
-                if git("init", "-q", "--bare", mirror) is None:
-                    st["error"] = "could not create a mirror"
-            if not st.get("error") and not fetch(mirror, urls, src.get("ref") or "HEAD"):
-                st["error"] = "lookup failed"
+        try:
+            if min(8.0, remaining()) <= 1:
+                st["error"] = "out of time"
+            else:
+                if not os.path.isdir(mirror):
+                    os.makedirs(os.path.dirname(mirror), exist_ok=True)
+                    if git("init", "-q", "--bare", mirror) is None:
+                        st["error"] = "could not create a mirror"
+                if not st.get("error") and not fetch(mirror, urls, src.get("ref") or "HEAD"):
+                    st["error"] = "lookup failed"
+        except Exception as e:  # recorded, or the next session would call the old copy current
+            st["error"] = unreadable(e)
     why = st.get("error")  # sessions inside the interval repeat the real reason
     head = (git("-C", mirror, "rev-parse", "-q", "--verify", "refs/pu/latest") or "").strip() \
         if os.path.isdir(mirror) else ""
     if not head:
         return None, why or "never looked up"
-    manifest = show_json(mirror, head, ".claude-plugin/plugin.json") or {}
-    return str(manifest.get("version") or head[:12]), why
+    return manifest_version(mirror, head, "") or head[:12], why
 
 
 def show_json(repo, rev, path):
@@ -179,8 +182,47 @@ def show_json(repo, rev, path):
     return found if isinstance(found, dict) else None
 
 
+class Damaged(Exception):
+    """A file that is there, and does not hold what it should. Its text is the reason shown."""
+
+
 def unreadable(e):
+    if isinstance(e, Damaged):
+        return str(e)
+    if isinstance(e, OSError):  # this machine's own disk, not the marketplace
+        return f"local error: {e}"
     return f"could not be read ({type(e).__name__})"
+
+
+def version_of(found, what):
+    ver = found.get("version")
+    if ver is not None and not isinstance(ver, str):
+        raise Damaged(f"damaged version in {what}")
+    return ver
+
+
+def manifest_version(repo, rev, path):
+    """The version in the plugin.json at path, or None when it has none or there is no such file.
+    A file that is there and unreadable must not pass for an unversioned plugin."""
+    path = f"{path}/.claude-plugin/plugin.json".lstrip("/")
+    found = show_json(repo, rev, path)
+    if found is None and git("-C", repo, "cat-file", "-e", f"{rev}:{path}") is not None:
+        raise Damaged("damaged plugin.json")
+    return version_of(found or {}, "plugin.json")
+
+
+def intact(st):
+    """Whether a state entry has the shape this check writes. Any other is dropped whole, so the
+    lookup it describes is made again."""
+    if not isinstance(st, dict):
+        return False
+    try:
+        if not math.isfinite(st.get("stamp", 0)):
+            return False
+    except (TypeError, OverflowError):
+        return False
+    return isinstance(st.get("upstream", ""), str) and isinstance(st.get("upstream_name", ""), str) \
+        and isinstance(st.get("error") or "", str)
 
 
 def main():
@@ -193,17 +235,15 @@ def main():
         return
     state_path = os.path.join(DATA, "state.json")
     state = load(state_path, {})
-    state = {k: v for k, v in state.items() if isinstance(v, dict)} if isinstance(state, dict) else {}
-    for st in state.values():  # a damaged value is looked up again, as if it were never there
-        if not isinstance(st.get("stamp", 0), (int, float)):
-            del st["stamp"]
-        if not isinstance(st.get("upstream", ""), str):
-            del st["upstream"]
+    state = {k: v for k, v in state.items() if intact(v)} if isinstance(state, dict) else {}
 
     def source(mkt):
         entry = known.get(mkt)
         src = entry.get("source") if isinstance(entry, dict) else None
-        return src if isinstance(src, dict) else {}
+        ok = isinstance(src, dict) and all(
+            isinstance(src.get(k, ""), str) for k in ("source", "path", "repo", "url"))
+        return src if ok else {}
+
     try:
         interval = int(os.environ.get("PLUGIN_UPDATES_INTERVAL", "86400"))
     except ValueError:
@@ -240,7 +280,7 @@ def main():
                 state[mkt].pop("error", None)
     current, outdated, notes, cmds, unchecked = [], [], [], [], {}
 
-    def compare(name, rec, ident, mkt, repo, latest, entries, err, mkt_cmds):
+    def compare(name, rec, ident, mkt, repo, latest, entries, damaged, err, mkt_cmds):
         """Sort one installed plugin into current, outdated, dropped, or not checked."""
         scope = rec.get("scope", "user")
         upd = f"claude plugin update {ident}" + ("" if scope == "user" else f" --scope {scope}")
@@ -251,6 +291,9 @@ def main():
         if entry is None and err:  # it may have been added after the earlier copy was made
             unchecked[ident] = "not in the earlier copy"
             return
+        if entry is None and damaged:
+            unchecked[ident] = "not found in a catalog with damaged entries"
+            return
         if entry is None:
             notes.append(f"{ident} is no longer in the {mkt} marketplace (claude plugin uninstall {ident} if unwanted)")
             return
@@ -259,8 +302,7 @@ def main():
         if isinstance(psrc, str):
             path = (psrc[2:] if psrc.startswith("./") else psrc).strip("/")
             path = "" if path == "." else path  # "" is the repository root
-            manifest = show_json(repo, latest, f"{path}/.claude-plugin/plugin.json".lstrip("/")) or {}
-            ver = manifest.get("version") or entry.get("version")
+            ver = manifest_version(repo, latest, path) or version_of(entry, "the catalog")
             if ver:
                 new = None if str(ver) == inst else str(ver)
             else:
@@ -277,7 +319,7 @@ def main():
                 new = None if same else latest[:12]
                 inst = sha[:12]
         elif isinstance(psrc, dict):
-            ver = entry.get("version")
+            ver = version_of(entry, "the catalog")
             ref = str(psrc.get("ref", ""))
             if not ver and re.fullmatch(r"v?\d+(\.\d+)*([-+].*)?", ref):
                 ver = ref
@@ -321,16 +363,17 @@ def main():
             # An earlier copy can still prove a plugin outdated, but never that it is current.
             unchecked[mkt] = err + EARLIER
         catalog = show_json(repo, latest, ".claude-plugin/marketplace.json")
-        if catalog is None or not isinstance(catalog.get("plugins"), list):
-            unchecked.setdefault(mkt, "no readable catalog")  # says nothing about what was dropped
-            continue
-        entries = {p["name"]: p for p in catalog["plugins"]
-                   if isinstance(p, dict) and isinstance(p.get("name"), str)}
+        listed = catalog.get("plugins") if catalog else None
+        if not isinstance(listed, list):  # says nothing about what was dropped; a pull may fix it
+            unchecked[mkt] = f"{err}; no readable catalog in the earlier copy" if err else "no readable catalog"
+            listed, plugins = [], []
+        entries = {p["name"]: p for p in listed if isinstance(p, dict) and isinstance(p.get("name"), str)}
+        damaged = any(not isinstance(p, dict) or not isinstance(p.get("name"), str) for p in listed)
         mkt_cmds = []
         for name, rec in plugins:
             ident = f"{name}@{mkt}"
             try:
-                compare(name, rec, ident, mkt, repo, latest, entries, err, mkt_cmds)
+                compare(name, rec, ident, mkt, repo, latest, entries, damaged, err, mkt_cmds)
             except Exception as e:  # one bad entry must not silence the rest
                 unchecked[ident] = unreadable(e)
         st = state.get(mkt, {})
@@ -339,7 +382,7 @@ def main():
             if not latest.startswith(up) and git("-C", repo, "merge-base", "--is-ancestor", up, "HEAD") is None:
                 notes.append(f"the {mkt} marketplace clone is behind {st.get('upstream_name', 'its upstream')}")
                 mkt_cmds = [f"git -C {repo} pull --ff-only"] + [
-                    f"claude plugin update {n}@{mkt}" for n, _ in plugins]
+                    f"claude plugin update {n}@{mkt}" for n, _ in by_mkt[mkt]]
         if mkt_cmds:
             if src.get("source") != "directory":
                 mkt_cmds.insert(0, f"claude plugin marketplace update {mkt}")

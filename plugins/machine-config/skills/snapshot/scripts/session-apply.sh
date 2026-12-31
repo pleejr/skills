@@ -68,7 +68,7 @@ changed="${changed% }"
 # setting's old and new names. Pairs, one per line: <old name><TAB><new name>.
 taken="$(printf '%s\n' "$out" | sed -n 's/^apply:   a setting of "outputStyle": "\(.*\)" must become "\(.*\)"$/\1	\2/p')"
 
-# Backups: styles whose replaced or removed text was kept, and styles left alone because the
+# Backups: removed styles whose text was kept, and styles left alone because the
 # backup failed. The second kind changes nothing on disk, so nothing else would mention it.
 kept="$(printf '%s\n' "$out" | sed -n 's/^apply: removed \(.*\) — .*backup alongside)$/\1/p')"
 nobackup="$(printf '%s\n' "$out" | grep '^apply: could not back up ')"
@@ -133,8 +133,9 @@ fi
 
 if [ -n "$nobackup" ]; then
   add_frag "styles: backup FAILED"
-  add_note "ACTION — a shared style change was not applied, because the copy here could not be backed up first. Nothing was lost, and it is tried again at every session start; the usual causes are a full disk or a folder that cannot be written. What apply.sh said:
-$(printf '%s\n' "$nobackup" | head -4)"
+  add_note "ACTION — a shared style change was not applied, because the copy here could not be backed up first. Nothing was lost, and it is tried again at every session start. $(printf '%s\n' "$nobackup" | grep -c .) in all, the first four here, with the first error:
+$(printf '%s\n' "$nobackup" | head -4)
+$(printf '%s\n' "$out" | grep -m1 '^cp:')"
 fi
 
 # rc 3 = applied what it could and refused something. A refusal never resolves itself.

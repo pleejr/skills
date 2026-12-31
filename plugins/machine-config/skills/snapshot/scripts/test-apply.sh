@@ -281,9 +281,13 @@ for op in MERGE_HEAD:merge CHERRY_PICK_HEAD:cherry-pick; do
   rg commit -qm x --allow-empty -- machines >/dev/null 2>&1; [ $? -ne 0 ]; ck $? "fixture: git does refuse the commit during a ${op#*:}"
   sc
   printf '%s' "$scout" | sed -n 1p | grep -q "autosave BLOCKED (unfinished ${op#*:})"; ck $? "session-check: an unfinished ${op#*:} is in the banner"
+  printf '%s' "$scout" | grep -q "ACTION — the config repo ($R) has an unfinished ${op#*:}"; ck $? "session-check: and the note says where"
   [ "$scrc" -eq 0 ]; ck $? "session-check: and it still exits 0"
   rm -f "$R/.git/${op%%:*}"
 done
+printf '%s\n' "$tip" > "$R/.git/CHERRY_PICK_HEAD"; mkdir "$R/.git/rebase-merge"; sc
+printf '%s' "$scout" | sed -n 1p | grep -q 'unfinished rebase'; ck $? "session-check: a rebase stopped on an empty commit is called a rebase"
+rm -rf "$R/.git/CHERRY_PICK_HEAD" "$R/.git/rebase-merge"
 printf '%s\n' "$tip" > "$R/.git/REVERT_HEAD"; sc
 ! printf '%s' "$scout" | grep -q 'autosave BLOCKED'; ck $? "session-check: a revert, which does not block autosave, is not reported"
 rm -f "$R/.git/REVERT_HEAD"
@@ -469,12 +473,13 @@ printf -- '---\nname: Promoted\n---\n\nOnly on this machine.\n' > "$DST/Promoted
 cp "$DST/Promoted.md" "$T/promoted.orig"
 sum="$(cksum < "$DST/Promoted.md" | tr -d ' ')"   # as lib.sh mc_sum
 printf '%s Promoted.md\n' "$sum" >> "$MAN"
-mkdir -p "$T/nocp"; printf '#!/bin/sh\nexit 1\n' > "$T/nocp/cp"; chmod +x "$T/nocp/cp"   # every backup fails
+mkdir -p "$T/nocp"; printf '#!/bin/sh\necho "cp: disk says no" >&2\nexit 1\n' > "$T/nocp/cp"; chmod +x "$T/nocp/cp"   # every backup fails
 PATH="$T/nocp:$PATH" run --styles-only
 cmp -s "$DST/Promoted.md" "$T/promoted.orig"; ck $? "takeover: not removed when the backup fails"
 saout="$(PATH="$T/nocp:$PATH" bash "$SA" 2>&1)"
 printf '%s' "$saout" | sed -n 1p | grep -q 'styles: backup FAILED'; ck $? "session-apply: a failed backup is in the banner"
 printf '%s' "$saout" | grep -q 'could not back up .*Promoted.md'; ck $? "session-apply: and the note names the style"
+printf '%s' "$saout" | grep -q '1 in all' && printf '%s' "$saout" | grep -q '^cp: disk says no'; ck $? "session-apply: with the count and the real error"
 run --check --styles-only
 ! ls "$DST"/Promoted.md.bak.* >/dev/null 2>&1; ck $? "takeover: --check makes no backup"
 run --styles-only
