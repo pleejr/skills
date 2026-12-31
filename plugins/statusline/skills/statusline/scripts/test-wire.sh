@@ -162,6 +162,30 @@ s="$tmp/ours.json"; echo '{}' > "$s"
 "$here/wire.sh" unwire --settings "$s" >/dev/null
 [ "$(jq -r 'has("statusLine")' "$s")" = "false" ] && ok "unwire removes the key when there was nothing before" || bad "unwire removes the key"
 
+echo "options on an entry that is already wired"
+s="$tmp/opts.json"; echo '{}' > "$s"
+line() { jq -c '.statusLine | [.refreshInterval, .padding]' "$s"; }
+"$here/wire.sh" wire --settings "$s" >/dev/null
+out="$("$here/wire.sh" wire --padding 2 --settings "$s")"
+[ "$(line)" = '[1,2]' ] && ok "a new padding is applied" || bad "a new padding is applied" "$(line) $out"
+has 'already wired' "$out" && bad "and is not called already wired" "$out" || ok "and is not called already wired"
+"$here/wire.sh" wire --interval 5 --settings "$s" >/dev/null
+[ "$(line)" = '[5,2]' ] && ok "a new interval is applied, the padding stays" || bad "a new interval is applied" "$(line)"
+rm -f "$s".bak-statusline-*
+out="$("$here/wire.sh" wire --interval 5 --padding 2 --settings "$s")"
+has 'already wired' "$out" && ! ls "$s".bak-statusline-* >/dev/null 2>&1 \
+  && ok "the same options again write nothing" || bad "the same options again write nothing" "$out"
+"$here/wire.sh" wire --settings "$s" >/dev/null
+[ "$(line)" = '[5,2]' ] && ok "a plain wire keeps the options" || bad "a plain wire keeps the options" "$(line)"
+"$here/wire.sh" wire --interval 0 --settings "$s" >/dev/null
+[ "$(jq -c '.statusLine | has("refreshInterval")' "$s")" = false ] && ok "interval 0 removes the timed refresh" || bad "interval 0 removes the timed refresh" "$(line)"
+out="$("$here/wire.sh" wire --padding x --settings "$s" 2>&1)"; rc=$?
+[ "$rc" != 0 ] && [ "$(line)" = '[null,2]' ] && ok "a bad value fails and changes nothing" || bad "a bad value fails and changes nothing" "rc=$rc $(line) $out"
+jq '.statusLine.command = "CC_STATUSLINE=pleejr \"/old/0.0.1/statusline.sh\""' "$s" > "$s.t" && mv "$s.t" "$s"
+"$here/wire.sh" wire --settings "$s" >/dev/null
+has "$here/statusline.sh" "$(jq -r '.statusLine.command' "$s")" && [ "$(line)" = '[null,2]' ] \
+  && ok "wire over a stale path keeps the options" || bad "wire over a stale path keeps the options" "$(jq -c .statusLine "$s")"
+
 echo "heal"
 s="$tmp/stale.json"
 jq -n '{statusLine:{type:"command",command:"CC_STATUSLINE=pleejr \"/old/version/0.0.1/statusline.sh\"",refreshInterval:1}}' > "$s"
