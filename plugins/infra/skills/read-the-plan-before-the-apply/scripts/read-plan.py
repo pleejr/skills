@@ -125,6 +125,11 @@ def named(path, change):
     return text(steps).lstrip(".")
 
 
+def shown(value):
+    """A value as JSON. A note of ours has no quotes, so a real value with the same text looks different."""
+    return str(value) if isinstance(value, Note) else json.dumps(value)
+
+
 def show_update(change):
     before, after = dict(flat(change.get("before"))), dict(flat(change.get("after")))
     secret = [p for side in ("before_sensitive", "after_sensitive")
@@ -156,10 +161,10 @@ def show_update(change):
             found = list(walk((), doc_old, doc_new))
             say(f"{text(path)}: {len(found)} structural difference(s)")
             for inner, x, y in found:
-                print(f"        {text(inner)}: {json.dumps(x)} -> {json.dumps(y)}")
+                print(f"        {text(inner)}: {shown(x)} -> {shown(y)}")
         else:
             note = "  (text, not JSON: read by hand)" if text_document(old) or text_document(new) else ""
-            say(f"{text(path)}: {json.dumps(old)} -> {json.dumps(new)}{note}")
+            say(f"{text(path)}: {shown(old)} -> {shown(new)}{note}")
     if not printed:
         print("    no attribute value moved")
 

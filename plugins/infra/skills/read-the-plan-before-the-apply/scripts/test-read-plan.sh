@@ -88,12 +88,12 @@ has   "keeps two keys that read alike"   '.o.a.b: "one" -> "two"'
 count "one line for each state of a mark" 2 ".q: <sensitive: "
 count "one line for an unknown map"      1 ".u: <unknown until apply>"
 hasnt "and none for its keys"            ".u.k1"
-has   "shows what an empty map gained"   '.e.z: "<absent>" -> 1'
+has   "shows what an empty map gained"   '.e.z: <absent> -> 1'
 hasnt "without calling the map absent"   ".e: "
 hasnt "nor one that was emptied"         ".h: "
-has   "and what that one lost"           '.h.z: 1 -> "<absent>"'
-has   "calls a new map filled"           '.tags: null -> "<filled: '
-has   "and an old one too"               '.gone_tags: "<filled: see the lines for what it holds>" -> null'
+has   "and what that one lost"           '.h.z: 1 -> <absent>'
+has   "calls a new map filled"           '.tags: null -> <filled: '
+has   "and an old one too"               '.gone_tags: <filled: see the lines for what it holds> -> null'
 has   "quotes a dotted key in a path"    'replaced because of: tags["a.b"]'
 has   "sees a longer list in a document" ".grown: 1 structural difference(s)"
 has   "and a change of type in one"      ".kind: 1 structural difference(s)"
@@ -104,7 +104,7 @@ has   "lists the actions"                "actions that will run"
 has   "lists the actions"                "action.x.restart"
 has   "lists what is deferred"           "delete  a.later  provider_config_unknown"
 has   "with its import and move"         "no-op  a.waiting (import) (moved from a.before)"
-has   "shows a removed value that reads as absent" '.note: "<absent>" -> "<absent>"'
+has   "shows a removed value that reads as absent" '.note: "<absent>" -> <absent>'
 has   "and deferred actions"             "action.x.later  instance_count_unknown"
 has   "says when the plan is partial"    "this plan is not complete"
 has   "shows a move"                    "no-op  a.moved (moved from a.old)"
@@ -120,7 +120,7 @@ has   "says so when only a mark moved"  "no attribute value moved"
 has   "flags a one-line document"       '"{a: 1,}" -> "{a: 2,}"  (text, not JSON: read by hand)'
 has   "shows a nested attribute"        ".check[0].timeout: 5 -> 9"
 hasnt "leaves out what did not move"    ".check[0].path"
-has   "shows a removed attribute"       '.gone: "x" -> "<absent>"'
+has   "shows a removed attribute"       '.gone: "x" -> <absent>'
 has   "marks an unresolved value"       ".arn: <unknown until apply>"
 has   "reports a sensitive change"      ".password: <sensitive: changed>"
 hasnt "never prints a sensitive value"  "hunter2"
