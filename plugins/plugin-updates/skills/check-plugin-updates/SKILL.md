@@ -25,7 +25,7 @@ python3 "$S/check.py" --refresh    # looks every marketplace up now
 | `K outdated, N current`, then a line for each | those plugins are behind; the line shows installed → latest |
 | `the <name> marketplace clone is behind origin/main` | a local clone needs a pull before its updates can be seen |
 | `<plugin> is no longer in the <name> marketplace` | tell the user. The `uninstall` command beside it runs only if they ask for that |
-| `not checked: <name> (lookup failed)` | **unknown, and never to be reported as current** |
+| `not checked: <name> (<reason>)` | **unknown, and never to be reported as current** |
 
 A plugin without a version number counts as outdated only when its own directory changed in the marketplace.
 
@@ -39,9 +39,11 @@ A plugin without a version number counts as outdated only when its own directory
 
 ## 3. When a marketplace is not checked
 
-The lookup never asks for a password or opens a keychain prompt. A private GitHub repository is tried over HTTPS and then over SSH, which works only with a key that needs no prompt. If neither works, check the network and the address of the marketplace. **Then run the check with `--refresh`,** since a failed lookup is not tried again until the interval ends.
+The lookup never asks for a password or opens a keychain prompt. A private GitHub repository is tried over HTTPS and then over SSH, which works only with a key that needs no prompt. If neither works, check the network and the address of the marketplace. **Then run the check with `--refresh`,** since a failed lookup is not tried again until the interval ends. The session-start banner keeps its own lookup, and may repeat the failure until then.
 
-**A failed lookup can also hide.** If an earlier copy of the marketplace is on disk, the check compares with that and shows no failure. When a release is expected and not shown, run `git ls-remote <address>` to see whether the marketplace can be reached.
+A source type that `is not checked` can only be looked up by hand, at its own address.
+
+**A failed lookup can also hide.** If an earlier copy of the marketplace is on disk, the check compares with that and shows no failure. When a release is expected and not shown, look for an `error` beside the marketplace's name in `state.json`, in the `plugin-updates` folder of the config directory, right after a run with `--refresh`. A plain `git ls-remote` proves nothing, since it can sign in where the check does not.
 
 ## Settings
 
