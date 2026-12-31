@@ -1,109 +1,90 @@
 ---
 name: verify-the-change-is-in-effect
-description: This skill should be used when a change has been ACCEPTED and is about to be treated as live — a green `terraform apply`, a merged pull request, a committed config file, an attribute that now reads `true`, a `Login successful`. Re-reads the value from the running system's own surface, not the acknowledgment, names the deferral mechanism that could be holding it (maintenance window, unpromoted launch-template version, resolved reusable-workflow SHA, a credential read at process start), and reports what is in effect against what was merely accepted. Triggers: "the apply succeeded but nothing changed", "is this actually live", "did that change take effect", "I merged it and it still does the old thing", "my fix did not work", "the rerun failed identically", "the flag says true but nothing is arriving", "verify this is in effect", "can I call this done", "is it safe to tell them it is done". Distinct from `read-the-plan-before-the-apply` (gates BEFORE the apply) — this starts after it succeeded. Distinct from a run-status check (where a run is) — that state is the misleading signal here. Distinct from `audit-the-instrument` (a diagnostic that RAN) — here no diagnostic ran; the signal is a control-plane acknowledgment. NOT for a change that visibly failed, NOT for authorizing one, and NOT for designing the check itself (`design-the-probe-before-you-run-it`).
-version: 1.3.0
-summary: Confirm an accepted change is actually in effect — read the value back from the running system rather than the acknowledgment, and name the deferral mechanism (maintenance window, unpromoted version, resolved workflow SHA, unloaded config, in-memory credential) that could be holding it.
+description: This skill should be used when a change has been ACCEPTED and is about to be treated as live — a green `terraform apply`, a merged pull request, a committed config file, an attribute that now reads `true`, or a `Login successful`. Reads the value back from the running system instead of the acknowledgment, names what could be holding the change back (a maintenance window, a launch-template version that was not promoted, a reusable workflow already resolved to an old commit, a credential read at process start), and reports what is in effect against what was only accepted. Triggers: "the apply succeeded but nothing changed", "is this actually live", "did that change take effect", "I merged it and it still does the old thing", "my fix did not work", "the rerun failed identically", "the flag says true but nothing is arriving", "verify this is in effect", "can I call this done", "is it safe to tell them it is done". Distinct from `read-the-plan-before-the-apply` (gates BEFORE the apply), from a run-status check (that status is the misleading signal here), and from `audit-the-instrument` (a check that RAN; here only an acknowledgment exists). NOT for a change that visibly failed, NOT for authorizing one, and NOT for designing the check itself (`design-the-probe-before-you-run-it`).
+version: 2.0.0
+summary: Confirm that an accepted change is really in effect by reading it back from the running system, and name whatever could be holding it back — a maintenance window, an unpromoted version, an old workflow commit, unloaded config, or a credential in memory.
 ---
 
-# verify-the-change-is-in-effect — an acknowledgment is a claim about the control plane
+# Confirm that an accepted change is live
 
-Three surfaces disagree, and only the third one matters:
+Three things can disagree, and only the third matters:
 
-1. **The config** — what the repository says the system should be.
-2. **The acknowledgment** — what the control plane said when it accepted the change: `Apply complete`, `Merged`, `Login successful`, a run marked `applied`, an attribute now reading `true`.
-3. **The running system** — what is actually in effect.
+1. **The config:** what the repository says should be true.
+2. **The acknowledgment:** `Apply complete`, `Merged`, `Login successful`, an attribute that now reads `true`.
+3. **The running system:** what is in effect.
 
-Every tool in the path reports on the first two. Nothing volunteers the third. So a change can be correct, planned correctly, applied successfully, and have no effect at all — with a green signal at every surface anyone normally inspects.
+Tools report the first two, and none volunteers the third. A change can be correct, planned, and applied, and still do nothing, with every signal green. Worse, a green signal stops people from looking. One page said `live in prod` for two weeks while the old version ran.
 
-The cost is that the *whole* team stops looking: a page read `live in prod` for two weeks while prod ran the previous version, and nine deploys reported success deploying nothing. A green acknowledgment does not merely delay the truth — it actively suppresses the next check.
+Use this before writing "live", "deployed", or "done" anywhere, before a next step depends on the change, and before handing work over on the strength of it. Use it also when a fix changed nothing, or when a change has "succeeded" twice with the same result.
 
-## Run this when
+## 1. Read it from the running system
 
-- An **apply, merge, or promotion just succeeded** and the next step depends on its effect.
-- About to write **live / deployed / applied / promoted / rolled-out / done** on a page, a ticket, or a message to someone else.
-- A fix was shipped and the symptom **did not change** — before concluding the fix was wrong.
-- Something reads **`true`** and the behaviour it should produce cannot be observed.
-- A change **succeeded twice** with the same non-result. A repeat is the strongest tell: the acknowledgment is not measuring what is believed.
-- Handing work to someone else on the strength of a prerequisite being in place.
+Ask the system itself, not the state file, the run status, the plan, or the attribute the config just wrote.
 
-## 1. Read the value back from the system, not from the record
+- **The state file matches the config by construction.** A plan with no changes fits a change that never took effect.
+- **A run marked `applied` describes the run.** It finds the run, and says nothing about its effect.
+- **`describe-*` often stops one field short.** Read the attribute and also the field that holds queued changes.
 
-The instrument is whatever the running system uses to answer for itself. Not the state file, not the run status, not the plan, not the attribute the config just wrote.
+**Name the source and the time next to the answer:** "`describe-db-clusters` reports `IAMDatabaseAuthenticationEnabled: true` at 14:02Z", not "the flag is on".
 
-- **The state file matches the config by construction.** It records the convergence attempt, not the outcome. `terraform plan` returning no changes is consistent with the change never taking effect.
-- **A run marked `applied` describes the run.** A run-status check is the right tool for finding a run and the wrong signal for believing its effect.
-- **`describe-*` on the resource is usually one field short.** Read the attribute *and* whatever field holds queued changes.
+## 2. Look for what holds it back
 
-**Name the surface you read, next to the answer.** "the flag is on" and "`describe-db-clusters` reports `IAMDatabaseAuthenticationEnabled: true` as of 14:02Z" are different claims, and only the second survives someone asking how it is known.
+Most cases are a commit in two steps, where only the first is acknowledged. Ask what the second step is, and who performs it.
 
-## 2. The deferral catalogue
-
-Each row is an acceptance signal that has been observed to mean nothing, the mechanism that ate it, and the read that settles it. Recognising the mechanism is most of the work — none of these announce themselves.
-
-| Accepted | What holds it | Read this instead |
+| Accepted | What holds it back | Read instead |
 |---|---|---|
-| `apply` green on an RDS cluster/instance | `apply_immediately` defaults **false** — queued to the maintenance window, days away | `describe-db-clusters` → the attribute, plus `PendingModifiedValues` and `PreferredMaintenanceWindow` |
-| `apply` green on a launch template | a new **version** is created; `$Default` does not move, and ASGs reference `$Default` | `describe-launch-templates` → `default=44 latest=45` |
-| `enabled = true` on a log destination | prefix falls outside the bucket policy, or the bucket name resolves to nothing | list the destination for **today's objects**, with a control (below) |
-| an alarm bundle applied | the SNS topic has no subscription — detection builds completely and routes nowhere | `list-subscriptions-by-topic` |
-| a pull request **merged** | the run was discarded, or never opened; `main` now describes infrastructure that does not exist | the run's state, then the live value |
-| a shared/reusable workflow bumped, then `gh run rerun` | the calling run resolved `@main` to a commit at first start; a rerun replays that resolution | the **version line** in a *freshly triggered* run's log — re-trigger (close/reopen the pull request), never rerun |
-| a version pin raised in CI | the same pin appears in N jobs and one was bumped; or CI pins a different version from the one that applies | grep the pin's occurrence count; compare against the authoritative runner's version |
-| an image **built and pushed** | `latest` means the newest *git tag* in one layer and a *registry tag* in another; `tag_latest` defaults false | `describe-images` and compare **digests**, never tag names |
-| a config file **committed** | the invocation never loads it — `bandit -r .` with no `-c` reads no YAML at all | how the tool is actually **called**, in the workflow, not the file's presence |
-| a hook or script **patched** | an earlier branch in the same function returns first, so the patch never executes | pipe the real entry point a synthetic payload and read the output |
-| a deploy workflow **green** | the worker job was *skipped*, and a run whose only skipped job is the one that works reports **success** | the job list and each job's conclusion, not the run's |
-| `Login successful` | credentials are read at **process start**; the in-memory token is what failed | restart the process — a healthy sibling process on the same stored credential is the control |
-| a handoff **sent** on a forward-only channel | *sent* and *received* are different facts, and neither is reported | the channel's own status query, read as a **state name** rather than a sentiment |
+| Apply on an RDS cluster or instance | `apply_immediately` is false by default, so the change waits for the maintenance window | the attribute, `PendingModifiedValues`, and `PreferredMaintenanceWindow` |
+| Apply on a launch template | it creates a version; `$Default` does not move, and scaling groups often use `$Default` | `describe-launch-templates`: default against latest version |
+| `enabled = true` on a log destination | the prefix is outside the bucket policy, or the bucket name is wrong | today's objects at the destination, with a control (section 4) |
+| Alarms applied | the SNS topic has no subscription | `list-subscriptions-by-topic` |
+| A pull request merged | its run was discarded or never started, so `main` describes something that does not exist | the run's state, then the live value |
+| A reusable workflow changed, then a rerun | a rerun keeps the commit that `@main` pointed to at first start | the version line in the log of a **new** run; close and reopen the pull request |
+| A version raised in CI | the same pin sits in several jobs, or CI and the applying runner differ | the number of occurrences, and the version on the runner that applies |
+| An image built and pushed | `latest` can mean the newest git tag or a registry tag, and moving it may be off | compare **digests** with `describe-images`, never tag names |
+| A config file committed | the command never loads it, like `bandit -r .` without `-c` | how the workflow calls the tool |
+| A hook or script patched | an earlier branch returns first | the output of the real entry point, given a test payload |
+| A green deploy workflow | the job that does the work was skipped, and the run still reports success | each job's conclusion |
+| `Login successful` | the process read its credentials at start and still holds the old ones | restart it; a healthy process on the same stored credential is the control |
+| A message sent on a one-way channel | sent is not received | the channel's own status query, quoted as the state it names |
 
-The pattern under all of them: a **two-step** commit where only the first step is acknowledged. Ask what the second step is and who performs it.
+## 3. Check that this is the object in use
 
-## 3. Is the thing you changed the thing that runs?
+A change can be fully in effect on something nothing uses, and reading it back only confirms it.
 
-A change can be fully in effect on an object nothing consults. This fails identically to a deferral and is worth a separate question, because re-reading the value confirms it perfectly.
+- **Follow the pointer.** A parameter group can be correct while the cluster names a different one. Nine tuned settings once applied to nothing, with clean plans.
+- **Read what a value references, not what it equals.** A bucket name passed as plain text gives Terraform no dependency on the bucket's policy, so the two can run in either order.
+- **Do not trust a file name.** A file named by a plausible convention can sit unread and look configured.
 
-- **The pointer, not the pointee.** A parameter group can be managed, correct, and referenced by nothing — a cluster naming the *other* group as a literal string. Nine tuned parameters applied to nothing, plans clean, reviews reading the right values.
-- **A string argument drops the dependency edge.** A module taking a bucket *name* rather than an attribute reference has no graph edge to the policy that authorises it, so the planner may order them either way. Read what a value **references**, not what it equals.
-- **Convention is not inventory.** A file named on a plausible convention produces a repository that looks configured and behaves as though it never was — and the next reader treats the file as evidence the question is settled.
+## 4. Give an empty read a control
 
-## 4. A negative needs a control here too
+"Nothing is arriving" has two causes: the change is not in effect, or nothing has happened yet. Run the identical query on a similar source that did arrive, and check whether the quiet one was active in the same window. Report the pair.
 
-The read that settles "is anything arriving" is usually a count, and an empty count has two causes: the change is not in effect, or nothing has happened yet.
+Where the change can be tested directly, test it. Removing the read grants and watching for `403` settled in ten minutes what a vendor would have taken days to answer. Do that only where the change is yours to make and can be undone.
 
-Separate them before reporting either. Name a sibling that *did* arrive on the identical query, and check the quiet one's own activity for the same window — one query, two opposite findings, and only the pair is reportable.
+## 5. When the fix "did not work"
 
-Where a change is available as a test, use it. Stripping the read grants and watching for `403`s settled in ten minutes what a vendor round-trip would have taken days to answer.
+A repeated failure often means the fix was never loaded. **Before changing the fix again,** find the line that names the version in effect. An old version number in the log settles it, and says nothing is wrong with the fix.
 
-## 5. Re-running the failure reproduces its blindness
+The reverse also holds: a green rerun shows that the old workflow passed, not the current one.
 
-After a fix, the second attempt is where this skill earns most of its keep, because a repeat failure reads as *"the fix is wrong"* when it often means *"the fix was never loaded"*.
-
-Before touching the fix again, establish which of the two it is by finding the one line that names the version in effect — an old `terraform_version` in a rerun's log after a merge raising it is the whole diagnosis, and it says nothing is wrong with the fix.
-
-Corollary in the other direction: a green rerun does not prove the *current* shared workflow is green either. It proves the old one was.
-
-## 6. Report what is in effect, not what was accepted
+## 6. Report
 
 ```
 change      <what was intended>
-accepted    <the acknowledgment, and which surface said so>
-in effect   <the value read back, from which instrument, at what time>
-deferral    <the mechanism that could hold it — checked, or named as unchecked>
-control     <what proves an empty/quiet result is real rather than a broken read>
-gap         <what is accepted but not in effect, and how long the wait would be>
-verdict     live | accepted-but-not-in-effect | unverified: <what would settle it>
+accepted    <the acknowledgment, and where it came from>
+in effect   <the value read back, from what, at what time>
+held by     <what could hold it back: checked, or named as unchecked>
+control     <what shows an empty result is real>
+gap         <what is accepted but not in effect, and how long the wait is>
+verdict     live | accepted, not in effect | unverified: <what would settle it>
 ```
 
-Two rules about the wording, because both failures happen at the write-up rather than the check:
+- **`accepted` never means `live`.** Without a live read the verdict is `unverified`, and the sentence says so.
+- **Do the quick-sounding checks early.** "Just confirm X" is unverified by definition. Correct the item's scope too, if the check finds more than it described.
+- **Do not hold your work open on someone else's.** Ask what this change owed, prove that, and name the handoff. A ticket that delivers a grant is done when the grant works, not when another team's build uses it.
 
-- **`accepted` is not a synonym for `live`.** If the live read did not happen, the verdict is `unverified` and the sentence says so. "Believed X — unverified" is a usable record; asserting X is not.
-- **A watch-item phrased as a quick check is unverified by definition**, so its wording reflects what the writer assumed rather than what checking finds. Check the cheap-sounding items **early**, precisely because the framing is what defers them, and fix the item's *scope* as well as its status when a check finds more than the item described.
+## When this is the wrong skill
 
-**The mirror-image error is real: do not hold your own work open on someone else's implementation.** This skill says do not close on intent. It does not say close only once the whole user-visible outcome exists. A ticket whose deliverable was a grant and a credential was written to close only on an observed build in a repository nobody here owns — indefinitely open, with no signal to watch. Ask what *this* change owed, prove that, and name the handoff explicitly so the untested remainder is visible rather than implied.
-
-## Boundary
-
-- **`read-the-plan-before-the-apply`** gates an apply *before* it runs, by diffing the plan's predicted resource addresses and attributes against a stated expectation. This skill starts one moment later, from an apply that already succeeded. The two compose end to end: that one authorises the change, this one confirms it happened.
-- **A run-status check** answers where a run is — planned, awaiting confirmation, applied. That answer is the input to this skill and never its conclusion; a run marked `applied` is the single most common misleading signal in the catalogue above.
-- **`audit-the-instrument`** starts from a *diagnostic that ran and returned a verdict*, and asks whether the harness, pattern, population and controls could have produced a true answer. Here no diagnostic ran — the misleading signal is a control-plane acknowledgment, so there is nothing to audit. They chain in one direction: this skill decides what to measure, and if that measurement comes back empty or clean, that one decides whether to believe it.
-- **Not a debugging skill.** Once the change is confirmed in effect and the system is still wrong, this skill is finished.
+- **The apply has not run:** `read-the-plan-before-the-apply`.
+- **The live read came back empty or clean and is in doubt:** `audit-the-instrument`.
+- **The change is live and the system is still wrong:** this skill is finished; debug the system.
