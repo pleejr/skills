@@ -49,8 +49,8 @@ Skills live under `plugins/<plugin>/skills/<name>/SKILL.md`, one plugin per fami
 
 | Skill | What it does |
 |-------|--------------|
-| [`name`](plugins/herdr/skills/name/SKILL.md) | On-demand Herdr space naming — a 1-2 word domain label plus a 3-4 word topic, applied from session context with no summarizer call. |
-| [`peer-sessions`](plugins/herdr/skills/peer-sessions/SKILL.md) | Spawn a fleet of named interactive Claude Code sessions into herdr panes, gate readiness on the messaging socket, brief each peer over native SendMessage, harvest the work before it is lost, and hand back a teardown. |
+| [`name`](plugins/herdr/skills/name/SKILL.md) | Name the current Herdr space on request — a one or two word label and a short topic line, written from the conversation, with the original label kept for restoring. |
+| [`peer-sessions`](plugins/herdr/skills/peer-sessions/SKILL.md) | Start a fleet of named interactive Claude Code sessions in herdr, check that each one can be reached, brief them by message, save their work before anything closes, and hand the user a teardown. |
 
 ### machine-config
 

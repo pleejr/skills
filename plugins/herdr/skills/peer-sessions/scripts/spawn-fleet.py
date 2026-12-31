@@ -24,6 +24,7 @@ Derived from ray-amjad/peer-sessions (MIT). See ../LICENSE.
 import argparse
 import json
 import os
+import pathlib
 import re
 import shutil
 import subprocess
@@ -213,9 +214,9 @@ def pane_pid(pane_id, name):
 def trusted_directories():
     """Directories claude already trusts, from its own config.
 
-    Trust is per exact path and is not inherited by a subdirectory, so a peer
-    started anywhere else stops on the folder-trust prompt before it registers a
-    messaging socket. Read the list rather than find out one stalled pane later.
+    A peer started anywhere else stops on the folder-trust prompt before it
+    registers a messaging socket. Read the list rather than find out one stalled
+    pane later.
     """
     try:
         with open(CLAUDE_CONFIG) as handle:
@@ -232,17 +233,74 @@ def trusted_directories():
     }
 
 
+def repository_root(directory):
+    """The folder that trust is kept for in a repository, None outside one, "" if git cannot say."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    answers = []
+    for question in ("--show-toplevel", "--git-common-dir"):
+        try:
+            answer = subprocess.run(["git", "-C", directory, "rev-parse", question],
+                                    capture_output=True, text=True, env={**env, "LC_ALL": "C"})
+        except OSError:
+            return ""
+        if answer.returncode != 0:
+            return None if "not a git repository (or any" in answer.stderr else ""
+        answers.append(os.path.realpath(os.path.join(directory, answer.stdout.rstrip("\n"))))
+    top, common = answers
+    # A worktree uses the main checkout. A submodule keeps its git directory inside its
+    # parent's, so there the root is its own.
+    return os.path.dirname(common) if os.path.basename(common) == ".git" else top
+
+
+def present(path):
+    """Whether path exists, or might: a folder that cannot be read does not count as empty."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def is_trusted(directory, trusted):
+    """Whether claude starts in directory without the folder-trust prompt.
+
+    In a repository, trust is kept for the root of the main checkout, and covers
+    its subdirectories and worktrees. Elsewhere it covers the subdirectories. A
+    repository nested in a trusted folder needs its own answer, and so does a
+    subdirectory that brings its own settings or connectors. In doubt this says
+    no, since a warning too many costs less than a peer that stops unseen.
+    """
+    trusted = {os.path.realpath(path) for path in trusted}
+    directory = os.path.realpath(directory)
+    root = repository_root(directory)
+    if root is None:
+        here = pathlib.Path(directory)
+        if directory in trusted:
+            return True
+        if any(present(here / name) for name in (".claude/settings.json", ".claude/settings.local.json", ".mcp.json")):
+            return False
+        for parent in here.parents:
+            if str(parent) in trusted:
+                return True
+            if present(parent / ".mcp.json"):  # claude reads this one from the folders above too
+                return False
+        return False
+    return root in trusted
+
+
 def warn_untrusted(specs):
     trusted = trusted_directories()
     if trusted is None:
-        return
-    untrusted = sorted({directory for _, directory in specs if directory not in trusted})
+        print("note: claude's list of trusted directories could not be read, so none counts as trusted.", file=sys.stderr)
+        trusted = set()
+    untrusted = sorted({directory for _, directory in specs if not is_trusted(directory, trusted)})
     if not untrusted:
         return
     print(
         "note: claude does not yet trust "
-        f"{len(untrusted)} of these directories, and trust is per exact path, "
-        "never inherited from a parent. Each peer there stops on the "
+        f"{len(untrusted)} of these directories. Each peer there stops on the "
         "folder-trust prompt and registers no messaging socket until a human "
         "answers it:",
         file=sys.stderr,
@@ -583,9 +641,15 @@ def print_teardown(layout, reports):
         print("  kill " + " ".join(str(pid) for pid in pids))
     else:
         print(
-            "  # No pid resolved. Read each pane with "
-            "`herdr pane process-info --pane <id>` before you close it."
+            "  # No pid resolved. Read each pane as below before you close it."
         )
+    for name, report in sorted(reports.items()):
+        if not isinstance(report.get("pid"), int):
+            pane = report.get("pane") or layout["panes"].get(name, "<id>")
+            print(
+                f"  # {name}: no pid, so no kill stops it yet. Read it with "
+                f"`herdr pane process-info --pane {pane}` before you close anything."
+            )
     if layout["placement"] == "workspace":
         for workspace in layout["workspaces"]:
             print(f"  herdr workspace close {workspace}")

@@ -1,20 +1,16 @@
 ---
 name: name
-description: Name the current Herdr space after the work in progress — a 1-2 word domain label on the space itself (`SER-642: Polling` — the ticket key and the service it touches — when the work is a Jira ticket), plus a 3-4 word topic line beneath it — so the sidebar says what each session is actually doing. On demand only, never per-turn: the naming comes from session context already in hand, so it costs one command and no summarizer. Also clears a name back to the space's original label. Triggers "/name", "name this space", "rename the space", "update the space name", "set the space topic", "what is this space called", "clear the space name", "restore the space name". Distinct from the bundled `herdr` skill (which controls panes, tabs, and agents to do work) — this only labels the current space for display. NOT for renaming tabs or panes, and NOT for creating or closing workspaces.
-version: 1.2.0
-summary: On-demand Herdr space naming — a 1-2 word domain label plus a 3-4 word topic, applied from session context with no summarizer call.
+description: Name the current Herdr space after the work in progress, so that the sidebar says what each session is doing — a label of one or two words on the space itself (`OPS-642: Polling`, the ticket key and the service it touches, when the work is a Jira ticket), and a topic line of three or four words beneath it. Runs on request only, in one command, from the conversation already in hand. Also shows the current name, and puts back the space's original label. Triggers: "/name", "name this space", "rename the space", "update the space name", "set the space topic", "what is this space called", "clear the space name", "restore the space name". Distinct from the bundled `herdr` skill (which controls panes, tabs, and agents to do work) — this only labels the current space. NOT for renaming tabs or panes, and NOT for creating or closing workspaces.
+version: 2.0.0
+summary: Name the current Herdr space on request — a one or two word label and a short topic line, written from the conversation, with the original label kept for restoring.
 ---
 
-# name
+# Name this Herdr space
 
-Herdr's sidebar lists spaces by label. A space called `General` tells you nothing about what the session inside it is doing. This skill names the space after the work in progress, and a later session clears it again.
+A space called `General` says nothing about the session inside it. This gives it two strings:
 
-Two strings, two surfaces:
-
-- **Label** — 1–2 words naming the *domain* of work. Replaces the space's own name, shown in the sidebar. Max 32 characters.
-- **Topic** — 3–4 words expanding the label into the specific work. Shown as a second sidebar row via display-only workspace metadata. Max 28 characters.
-
-**The label cuts off at 32 characters; the topic is held to 28**, because topics at the full 32 were seen cut off in the sidebar (2026-10-08). Count the characters before you apply a name. Write a shorter word rather than a long one that does not fit. The script fits an over-long string on whole word boundaries, and reports the trim on stderr, but a name that arrives complete is always better than one the script had to cut.
+- **Label:** one or two words for the area of work. It replaces the space's name. At most 32 characters.
+- **Topic:** three or four words for the specific work, on a second line. At most 28 characters. It expires after 24 hours; the label stays.
 
 ```
 SPACES
@@ -22,74 +18,49 @@ SPACES
       Design on-demand rename
 ```
 
-## Why on demand, and not per turn
+Name a space only when asked, by the user or by a skill that calls this one. Write both strings from the conversation already in context. Do not read the transcript or start a subagent for it.
 
-A per-turn summarizer costs a model call per turn for a label that changes once an hour — [[lesson-per-turn-model-call-uneconomic]]. **You already hold the session context**: read the work from the conversation in front of you and write both strings directly. No transcript read, no second model, no per-turn hook. The cost is one `Bash` call.
+## Steps
 
-## Applying a name
+1. **Check for Herdr:** `test "${HERDR_ENV:-}" = 1`. If that fails, say that this session is not inside Herdr, and stop. The command itself does nothing there and prints nothing.
+2. **Check who shares the space:** `herdr pane list --workspace "$HERDR_WORKSPACE_ID"`. For every *other* pane whose `agent` is `claude`, read `terminal_title_stripped`, and choose a label that covers that work too.
+3. **Write both strings,** by the rules below, and count the characters. Shorten one that is too long. The script would cut it, dropping whole words.
+4. **Show both to the user** in one line, then apply them:
 
 ```bash
-S=herdr-name   # the plugin bin/ command; a plugin install has no ~/.claude/skills/name
-
-$S set "Herdr Naming" "Design on-demand rename"
-$S show      # current label, topic, and the saved original
-$S reset     # restore the original label, clear the topic
+herdr-name set "<LABEL>" "<TOPIC>"
 ```
 
-The script holds no judgement — it applies what you give it, fits the label to 32 and the topic to 28 characters on a word boundary, and remembers the space's original label the first time it renames so `reset` can put it back.
-
-## Procedure
-
-1. Confirm this session is inside Herdr. Run `test "${HERDR_ENV:-}" = 1`. If it fails, say you are not running inside Herdr and stop.
-2. Read the domain of work from the conversation already in context. Do not read the transcript file and do not spawn a subagent — both are wasted work.
-3. Check whether the space is shared. Run:
-
-   ```bash
-   herdr pane list --workspace "$HERDR_WORKSPACE_ID"
-   ```
-
-   For every *other* pane whose `agent` is `claude`, read its `terminal_title_stripped`. Those are sibling sessions in the same space; fold their work into the label so the name covers the whole space rather than just this pane.
-4. Compose the two strings against the rules below.
-5. Count the characters in each string. If the label exceeds 32 or the topic exceeds 28, rewrite it shorter. Do not hand the script a string that it must cut.
-6. Show both to the user before applying. One line, no preamble.
-7. Apply with `$S set "<LABEL>" "<TOPIC>"`.
+A `rename failed` line means that the space kept its old name, and `topic failed` that it kept its old topic.
 
 ## Writing the label
 
-- **Ticket work takes the form `<KEY>: <Service>`.** When the session is starting or resuming a Jira ticket, the label is its key exactly as Jira writes it, a colon and a space, then the service or object the ticket is about — `SER-642: Polling`, `SER-711: Aurora`. Name it in **one word where possible, two at most** (`SER-606: Games Auth`), title case, and keep the whole label within 32 characters. Take the word from the ticket summary or the repo it touches; when no single service or object stands out, use the bare key. The key always leads, so tools that find a ticket's space by its key still match. The topic is written as below. The rest of this section applies to work with no ticket.
-- **1–2 words, title case, max 32 characters.** It has to fit a sidebar column.
-- Name the **domain**, not the current action. `Herdr Naming`, not `Editing Script`. The label should survive several turns of work inside the same domain.
-- Prefer the concrete subject over the activity: `Billing Auth` beats `Terraform Work`; `Payments Triage` beats `Debugging`.
-- No trailing punctuation, no leading dashes.
+- **For ticket work, use `<KEY>: <Service>`:** the key exactly as Jira writes it, then the service or object the ticket is about, such as `OPS-642: Polling`. One word if possible, two at most, taken from the ticket's summary or its repository. If nothing stands out, use the key alone. **The key always comes first,** because other tools find a ticket's space by it.
+- **For other work, name the area and not the current action:** `Herdr Naming`, not `Editing Script`. It should still fit several turns later. Prefer the subject to the activity: `Billing Auth`, not `Terraform Work`.
+- Title case, with no punctuation at the end and no dash at the start.
 
 ## Writing the topic
 
-- **3–4 words, hard max 28 characters** expanding the label into the specific work in progress. 28 characters is tight for 4 words — pick short words, and drop to 3 words when they are long.
-- It must add information the label does not already carry. `Herdr Naming` / `Herdr naming work` is a wasted line; `Herdr Naming` / `Design on-demand rename` is not.
-- Sentence case, no trailing period.
+- **Add something the label does not say.** Under `Herdr Naming`, write `Design on-demand rename`, not `Herdr naming work`.
+- Sentence case, no full stop. With long words, use three.
 
-## Clearing a name
+## Showing and restoring
 
-`reset` restores the label saved when the space was first named, and clears the topic. It refuses in two situations, both deliberate:
+```bash
+herdr-name show      # the label, the topic, and the saved original
+herdr-name reset     # put the original label back and clear the topic
+```
 
-- **The space holds more than one `claude` pane.** A sibling session is live here, and its name stays. The command reports the pane count and changes nothing.
-- **No original label was saved.** The space was never named by this mechanism, so there is nothing to restore to. Guessing a label would be worse than leaving the one the user chose.
+Nothing resets a name by itself. `reset` leaves the label alone in two cases, and says so:
 
-Nothing resets a name automatically: a name persists across new sessions in the space until `reset` runs or the skill renames it.
+- **More than one `claude` pane is in the space.** Another session is using that name.
+- **No original was saved,** because this command never named the space from this config directory.
 
-## What this skill does not do
+## If the topic does not show
 
-- **It does not rename tabs or panes.** Only the space label and its topic token.
-- **It does not create, focus, or close workspaces.** Use the bundled `herdr` skill for layout and agent control.
-- **It never sets a name unprompted.** A name is applied when asked for, and cleared when a new session starts.
-
-## Notes on the surfaces
-
-The label is a durable `herdr workspace rename`; the topic is `herdr workspace report-metadata`, display-only with a 24-hour TTL. Rendering the topic requires its own row in `~/.config/herdr/config.toml`, applied with `herdr server reload-config`:
+The sidebar needs a row for it. Without one, `set` succeeds and `show` prints the topic, but the sidebar stays at one line. Offer this change to `~/.config/herdr/config.toml`, then run `herdr server reload-config`:
 
 ```toml
 [ui.sidebar.spaces]
 rows = [["state_icon", "workspace"], ["$topic"], ["branch", "git_status"]]
 ```
-
-Without that row `set` reports success and `show` reads the topic back while the sidebar still draws one line — the quiet failure to look for. Surface details: [[herdr-space-naming]].

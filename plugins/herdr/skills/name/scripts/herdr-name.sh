@@ -135,18 +135,26 @@ cmd_set() {
 
   # Save the pre-session label exactly once, so repeated renames within a
   # session never overwrite the real original with a generated one.
-  if [ ! -f "$(state_file orig)" ]; then
-    orig=$(current_label)
-    [ -n "$orig" ] && printf '%s\n' "$orig" >"$(state_file orig)"
-  fi
+  orig=""
+  [ -f "$(state_file orig)" ] || orig=$(current_label)
 
-  herdr workspace rename "$(ws)" "$label" >/dev/null 2>&1 || true
+  # Nothing below runs on a failed rename: a name that never landed must not be
+  # reported, and must not leave a saved original behind.
+  if ! herdr workspace rename "$(ws)" "$label" >/dev/null 2>&1; then
+    printf 'rename failed: space %s keeps its old name\n' "$(ws)" >&2
+    exit 0
+  fi
+  [ -z "$orig" ] || printf '%s\n' "$orig" >"$(state_file orig)"
 
   if [ -n "$topic" ]; then
-    printf '%s\n' "$topic" >"$(state_file topic)" 2>/dev/null || true
-    herdr workspace report-metadata "$(ws)" \
+    if herdr workspace report-metadata "$(ws)" \
       --source "$SOURCE_ID" --token "topic=$topic" --ttl-ms 86400000 \
-      >/dev/null 2>&1 || true
+      >/dev/null 2>&1; then
+      printf '%s\n' "$topic" >"$(state_file topic)" 2>/dev/null || true
+    else
+      printf 'topic failed: space %s keeps its old topic, if it had one\n' "$(ws)" >&2
+      topic=""
+    fi
   fi
 
   printf 'space %s: %s\n' "$(ws)" "$label"
@@ -165,13 +173,17 @@ cmd_reset() {
   fi
 
   herdr workspace report-metadata "$(ws)" \
-    --source "$SOURCE_ID" --clear-token topic >/dev/null 2>&1 || true
+    --source "$SOURCE_ID" --clear-token topic >/dev/null 2>&1 ||
+    printf 'topic failed: space %s keeps its old topic, if it had one\n' "$(ws)" >&2
   rm -f "$(state_file topic)" 2>/dev/null || true
 
   if [ -f "$(state_file orig)" ]; then
     orig=$(head -n1 "$(state_file orig)" 2>/dev/null)
     if [ -n "$orig" ]; then
-      herdr workspace rename "$(ws)" "$orig" >/dev/null 2>&1 || true
+      if ! herdr workspace rename "$(ws)" "$orig" >/dev/null 2>&1; then
+        printf 'rename failed: space %s keeps its current name\n' "$(ws)" >&2
+        exit 0
+      fi
       printf 'space %s restored to: %s\n' "$(ws)" "$orig"
     fi
     rm -f "$(state_file orig)" 2>/dev/null || true
