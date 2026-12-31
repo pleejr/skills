@@ -74,7 +74,7 @@ function prose(text) {
   let list = null, para = [], pre = null
   const flush = () => { if (para.length) box.append(el('p', {}, ...inline(para.join(' ')))); para = [] }
   for (const line of text.split('\n')) {
-    const fence = /^\s*(```|~~~)/.test(line), table = /^\s*\|/.test(line)
+    const fence = /^\s*(```[^`]*$|~~~)/.test(line), table = /^\s*\|/.test(line)
     if (pre?.fence) { if (fence) pre = null; else pre.node.append(line + '\n'); continue }
     if (fence || table) {
       flush(); list = null
@@ -83,15 +83,23 @@ function prose(text) {
       continue
     }
     pre = null
-    const item = line.match(/^\s*([-*]|\d+[.)])\s+(.*)/), head = line.match(/^#{1,6}\s+(.*)/)
+    const item = line.match(/^(\s*)([-*]|\d+[.)])\s+(.*)/), head = line.match(/^#{1,6}\s+(.*)/)
     if (item) {
       flush()
-      const tag = /\d/.test(item[1]) ? 'ol' : 'ul'
-      if (list?.localName !== tag) box.append(list = el(tag))
-      list.append(el('li', {}, ...inline(item[2])))
+      const tag = /\d/.test(item[2]) ? 'ol' : 'ul', row = el('li', {}, ...inline(item[3]))
+      if (tag === 'ol') row.value = parseInt(item[2])  // The session's own number, never a recount.
+      if (item[1] && list) {
+        const parent = list.lastChild, nested = parent.lastChild
+        if (nested?.localName === tag) nested.append(row)
+        else parent.append(el(tag, {}, row))
+      } else {
+        if (list?.localName !== tag) box.append(list = el(tag))
+        list.append(row)
+      }
     } else if (head) { flush(); list = null; box.append(el('h3', {}, ...inline(head[1]))) }
-    else if (!line.trim()) { flush(); list = null }
-    else if (!/^\s*---+\s*$/.test(line)) para.push(line.trim())
+    else if (!line.trim()) flush()
+    else if (list && /^\s/.test(line)) list.lastChild.append(' ', ...inline(line.trim()))
+    else if (!/^\s*---+\s*$/.test(line)) { list = null; para.push(line.trim()) }
   }
   flush()
   return box

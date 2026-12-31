@@ -105,6 +105,14 @@ class Cards(unittest.TestCase):
         self.assertEqual([o["detail"] for o in card["options"]], ["keep indented", "drop"])
         self.assertEqual(card["context"], "I recommend A.")
 
+    def test_remarks_after_the_options(self):
+        card = parse("**Decision:** Go?\n1. **A**: x\n   **Cost:** none\n2. **B**: y\n\nWhy A:\n- **Speed**: high\n"
+                     "- **Autonomous**: on\n\n## Next steps\n1. Log in")
+        self.assertEqual([o["title"] for o in card["options"]], ["A", "B"])
+        self.assertEqual([o["title"] for o in card["standing"]], ["Autonomous"])
+        for text in ("Speed", "Log in", "Why A"):
+            self.assertIn(text, card["context"])
+
     def test_fences_close_only_on_their_own_mark(self):
         self.assertEqual(parse("````\n```\n**Decision:** Fake?\n```\n````")["kind"], "idle")
         self.assertEqual(parse("```echo hi```\n**Decision:** Real?")["kind"], "decision")
@@ -138,6 +146,18 @@ class Reading(Case):
     def test_long_tail_after_the_message(self):
         self.add(*[{"type": "system", "pad": "x" * 1000} for _ in range(1500)])
         self.assertEqual(self.last().id, "m1")
+
+    def test_a_message_longer_than_one_read(self):
+        self.write(user("go"), assistant("a", "First.", "m"), {"type": "system", "pad": "x" * 600_000},
+                   assistant("b", "Second.", "m"))
+        self.assertEqual(self.last().text, "First.\n\nSecond.")
+
+    def test_only_the_exact_prompt_confirms(self):
+        reader = ClaudeCode(self.root)
+        self.add(user("half typed My answer: yes"))
+        self.assertFalse(reader.has_prompt("abc", 0, "My answer: yes"))
+        self.add(user('<pasted_content id="1">\nMy answer: yes\n</pasted_content id="1">'))
+        self.assertTrue(reader.has_prompt("abc", 0, "My answer: yes"))
 
     def test_rejects_a_path_as_an_id(self):
         self.assertFalse(ClaudeCode(self.root).exists("../x/abc"))

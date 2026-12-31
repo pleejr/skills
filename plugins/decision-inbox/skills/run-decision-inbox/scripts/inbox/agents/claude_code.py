@@ -11,6 +11,9 @@ CHUNK = 512 * 1024
 HARNESS = re.compile(r"\s*<(?:command-|local-command-|bash-|task-notification|system-reminder)")
 
 
+PASTED = re.compile(r"</?pasted_content[^>]*>")
+
+
 def person_text(entry):
     """What the person typed, or None when this entry is not their prompt."""
     if (entry.get("type") != "user" or entry.get("isSidechain") or entry.get("isMeta")
@@ -55,6 +58,7 @@ class ClaudeCode(Reader):
         return self._path(native_id).stat().st_size
 
     def has_prompt(self, native_id, bookmark, text):
+        # The whole prompt, since text left in the prompt box would have changed the answer.
         wanted = " ".join(text.split())
         with self._path(native_id).open("rb") as file:
             file.seek(bookmark)
@@ -63,7 +67,7 @@ class ClaudeCode(Reader):
                     typed = person_text(json.loads(line))
                 except ValueError:
                     continue
-                if typed and wanted in " ".join(typed.split()):
+                if typed and wanted == " ".join(PASTED.sub(" ", typed).split()):
                     return True
         return False
 
@@ -76,13 +80,13 @@ class ClaudeCode(Reader):
                 lines = file.read(size).split(b"\n")
             if span < size:
                 lines = lines[1:]  # The first line is cut.
-            found, message = self._scan(lines)
+            found, message = self._scan(lines, whole=span >= size)
             if found or span >= size:
                 return message
             span *= 4
 
     @staticmethod
-    def _scan(lines):
+    def _scan(lines, whole):
         """(True, message or None) once the last turn is settled, (False, None) to read further."""
         parts, first = [], None
         for line in reversed(lines):
@@ -112,6 +116,6 @@ class ClaudeCode(Reader):
             else:
                 return True, None  # The person spoke last, so nothing is waiting on them.
         else:
-            if not first:
+            if not first or not whole:  # The message may start further back.
                 return False, None
         return True, Message(first.get("uuid", ""), "\n\n".join(reversed(parts)).strip(), first.get("timestamp", ""))

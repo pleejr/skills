@@ -5,7 +5,7 @@ DECISION = re.compile(r"^\s*\*\*Decision:?\*\*:?[ \t]*", re.M)
 ACTIONS = re.compile(r"^\s*\*\*Actions?:?\*\*:?", re.M)
 # A bold list item, or any numbered one, since skipping one would shift what "2" means.
 # A later section, such as "**Actions:**" or "**Outside scope:**", ends the options.
-HEADING = re.compile(r"^\s*\*\*[^*]+(?::\*\*|\*\*:)")
+HEADING = re.compile(r"^(?:#{1,6}\s|\*\*[^*]+(?::\*\*|\*\*:|\*\*$))")
 OPTION = re.compile(r"^(?:(\d+)[.)]|[-*])\s+\*\*(.+?)\*\*\s*(.*)$")
 PLAIN = re.compile(r"^(\d+)[.)]\s+(.+)()$")
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
@@ -49,7 +49,11 @@ def parse(text):
         offset += len(raw)
         ended = ended or (not fenced and bool(options) and bool(HEADING.match(line)))
         option = None if fenced or ended else OPTION.match(line) or PLAIN.match(line)
-        if option:
+        if option and not option[1] and any(o["mark"] for o in options) \
+                and not option[2].lower().startswith(STANDING):
+            option = None  # Among numbered options, a bullet is a remark.
+            rest.append(line)
+        elif option:
             options.append({"mark": option[1] or "", "title": option[2].strip().rstrip(":"),
                             "detail": option[3].lstrip(":., ").strip()})
         elif fenced or ended or not line or (options and gap and not line[0].isspace()):
