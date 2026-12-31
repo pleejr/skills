@@ -1,7 +1,7 @@
 ---
 name: run-decision-inbox
 description: This skill should be used to open, stop, or troubleshoot the decision inbox — a local web page that lists every agent session waiting on the user, shows its question and options, and types the user's answer straight into the session that asked, so nobody switches between terminal spaces. Starts the page, prints its link for Claude desktop's Browser pane or any browser, and explains why a session or an answer is missing. Triggers: "open the decision inbox", "start the inbox", "show me what is waiting on me", "which sessions need an answer", "let me answer my sessions from one place", "the inbox link is dead", "my answer did not arrive", "stop the inbox", "add another agent to the inbox". Distinct from `peer-sessions` (starts sibling sessions and messages them as an agent) — this carries the user's own answers and never an agent's. NOT for answering a session on the user's behalf, and NOT for permission prompts, which are answered in the terminal.
-version: 1.0.0
+version: 1.1.0
 summary: Open a local web inbox of the agent sessions waiting on the user, in Claude desktop's Browser pane or any browser, that sends each answer straight to the session that asked.
 ---
 
@@ -43,6 +43,12 @@ It needs Python 3.9 or newer and no packages. `decision-inbox stop` ends it; so 
 A session leaves the list while it works and when the user spoke last. Keys: `1` to `9` pick the
 option with that number, `j` and `k` move, and Cmd+Enter or Ctrl+Enter sends.
 
+**Distill and Exit** close a session from its card. Distill runs `/wiki-engine:distill`, and shows only
+when the wiki-engine plugin is installed. Exit replaces it when the session's last message holds that
+skill's `SAFE TO CLOSE` verdict, and any later message brings Distill back. Neither works while the
+card holds an unsent answer, which it would lose. Exit runs `/exit`: the
+conversation can still be resumed, and its terminal stays open at a shell prompt.
+
 ## When something is missing
 
 - **A session is not listed:** run `decision-inbox list`. `open` counts the sessions whose
@@ -51,6 +57,8 @@ option with that number, `j` and `k` move, and Cmd+Enter or Ctrl+Enter sends.
   stays, with any draft, but cannot be sent. Pick the session again from the list.
 - **"Not confirmed":** the answer did not show up in the transcript within six seconds, so the card
   stays. Look at the terminal before sending again. Half-typed text left in its prompt box is the usual cause.
+- **"Exit … is not confirmed":** the session was still there after six seconds. It may be asking in its
+  terminal whether to leave work that is still running.
 - **What was sent:** `answers.jsonl` in `${CLAUDE_CONFIG_DIR:-~/.claude}/decision-inbox/` gets
   a `sending` line before each answer and its outcome after. Nothing is sent when it cannot be written.
 

@@ -18,6 +18,8 @@ Implement `exists`, `last_message`, `bookmark`, and `has_prompt`, then add the c
 - Return `None` from `last_message` when the person spoke last, so the card disappears.
 - Set `Message.dialog` when a question or approval is open, since typed text would land in it.
 - `has_prompt` confirms an answer: is this text recorded as the person's prompt after the bookmark?
+- `closing_step` is optional. It gives the command that closes a session: `DISTILL` until its notes are
+  recorded, then `EXIT`. An exit is confirmed by the session leaving the host, not by `has_prompt`.
 - Change `Message.id` whenever the session says something new. The board refuses an answer whose
   id is out of date.
 - Leave out subagent messages, tool results, and text the harness adds.
