@@ -16,7 +16,7 @@ wider = json.loads(json.dumps(policy)); wider["Statement"][0]["Effect"] = "Deny"
 plan = {"format_version": "1.2", "planned_values": {},
   "output_changes": {"url": {"actions": ["update"], "before": "hunter2m", "after": "hunter2n"}, "same": {"actions": ["no-op"]}},
   "action_invocations": [{"address": "action.x.restart"}], "complete": False,
-  "deferred_changes": [{"reason": "provider_config_unknown", "resource_change": {"address": "a.later", "change": {"actions": ["delete"]}}}],
+  "deferred_changes": [{"reason": "provider_config_unknown", "resource_change": {"address": "a.later", "change": {"actions": ["delete"]}}}, {"resource_change": {"address": "a.waiting", "previous_address": "a.before", "change": {"actions": ["no-op"], "importing": {"id": "i"}}}}],
   "deferred_action_invocations": [{"reason": "instance_count_unknown", "action_invocation": {"address": "action.x.later"}}],
   "resource_changes": [
   rc("a.same", ["no-op"], before={}, after={}),
@@ -36,6 +36,7 @@ plan = {"format_version": "1.2", "planned_values": {},
   rc("a.unknown_map", ["update"], before={"u": {"k1": 1, "k2": 2}}, after={}, after_unknown={"u": True}),
   rc("a.filled", ["update"], before={"e": {}, "f": {}, "h": {"z": 1}}, after={"e": {"z": 1}, "f": [], "h": {}}),
   rc("a.tagged", ["update"], before={"tags": None, "gone_tags": {"a": 1}}, after={"tags": {"Name": "x"}, "gone_tags": None}),
+  rc("a.reads_absent", ["update"], before={"note": "<absent>", "k": "v"}, after={"k": "v"}),
   rc("a.dots", ["delete", "create"], before={}, after={}, replace_paths=[["tags", "a.b"]]),
   rc("a.longer_policy", ["update"], before={"grown": json.dumps({"s": [1]}), "kind": json.dumps({"s": 1})}, after={"grown": json.dumps({"s": [1, 2]}), "kind": json.dumps({"s": True})}),
   rc("a.twice", ["update"], before={"twice": '{"a":1,"a":2}', "script": "one\ntwo"}, after={"twice": '{"a":2}', "script": "one\nthree"}),
@@ -68,7 +69,7 @@ PY
 
 out="$(python3 "$here/read-plan.py" "$work/plan.json")"; code=$?
 [ "$code" = 0 ] && echo "ok   exit 0" || { echo "FAIL exit $code"; fail=1; }
-has   "counts the addresses"            "29 address(es) with an action"
+has   "counts the addresses"            "30 address(es) with an action"
 hasnt "leaves out a no-op"              "a.same"
 has   "keeps an import"                 "a.imported (import)"
 has   "shows a replacement"             "delete+create  a.replaced"
@@ -102,6 +103,8 @@ has   "but shows a map become a list"    ".f: {} -> []"
 has   "lists the actions"                "actions that will run"
 has   "lists the actions"                "action.x.restart"
 has   "lists what is deferred"           "delete  a.later  provider_config_unknown"
+has   "with its import and move"         "no-op  a.waiting (import) (moved from a.before)"
+has   "shows a removed value that reads as absent" '.note: "<absent>" -> "<absent>"'
 has   "and deferred actions"             "action.x.later  instance_count_unknown"
 has   "says when the plan is partial"    "this plan is not complete"
 has   "shows a move"                    "no-op  a.moved (moved from a.old)"

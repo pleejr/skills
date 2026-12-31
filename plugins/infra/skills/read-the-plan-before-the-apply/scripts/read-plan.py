@@ -19,9 +19,14 @@ import json
 import re
 import sys
 
-ABSENT = "<absent>"
+
+class Note(str):
+    """Text this script prints in place of a value. Its type tells it from a value that reads the same."""
+
+
+ABSENT = Note("<absent>")
 ELEMENT = "<element>"
-FILLED = "<filled: see the lines for what it holds>"
+FILLED = Note("<filled: see the lines for what it holds>")
 
 
 def flat(value, path=()):
@@ -120,16 +125,13 @@ def named(path, change):
     return text(steps).lstrip(".")
 
 
-def holds(side, path):
-    """True when a side has something below path. Only leaves have a value of their own."""
-    return any(p[:len(path)] == path and p != path for p in side)
-
-
 def show_update(change):
     before, after = dict(flat(change.get("before"))), dict(flat(change.get("after")))
     secret = [p for side in ("before_sensitive", "after_sensitive")
               for p, v in flat(change.get(side)) if v is True]
     late = [p for p, v in flat(change.get("after_unknown")) if v is True]
+    # Only leaves have a value of their own, so note what holds something.
+    holders = [{p[:i] for p in side for i in range(len(p))} for side in (before, after)]
     printed = set()
 
     def say(line):
@@ -138,7 +140,8 @@ def show_update(change):
             printed.add(line)
 
     for path in sorted(set(before) | set(after) | set(late), key=text):
-        old, new = (side.get(path, FILLED if holds(side, path) else ABSENT) for side in (before, after))
+        old, new = (side.get(path, FILLED if path in held else ABSENT)
+                    for side, held in zip((before, after), holders))
         unknown, over = mark_over(path, late), mark_over(path, secret)
         if unknown is None and type(old) is type(new) and old == new:
             continue
@@ -147,7 +150,7 @@ def show_update(change):
             say(f"{text(over)}: <sensitive: {'changed' if unknown is None else 'unknown until apply'}>")
         elif unknown is not None:
             say(f"{text(unknown)}: <unknown until apply>")
-        elif old in ({}, []) and new == FILLED or new in ({}, []) and old == FILLED:
+        elif old in ({}, []) and new is FILLED or new in ({}, []) and old is FILLED:
             continue  # it was empty on one side; the lines for what it holds say the rest
         elif (doc_old := document(old)) is not None and (doc_new := document(new)) is not None:
             found = list(walk((), doc_old, doc_new))
@@ -161,12 +164,22 @@ def show_update(change):
         print("    no attribute value moved")
 
 
+def remarks(entry):
+    """What else an entry does: an import, a move, or work on an object that is no longer live."""
+    said = " (import)" if (entry.get("change") or {}).get("importing") else ""
+    if entry.get("deposed"):
+        said += f" (deposed {entry['deposed']}, not the live object)"
+    if entry.get("previous_address"):
+        said += f" (moved from {entry['previous_address']})"
+    return said
+
+
 def rows(plan, field, inner=None):
     """The entries of an optional list in the plan, each as its address, its actions, and its reason."""
     for entry in plan.get(field) or []:
         item = entry.get(inner) or {} if inner else entry
         actions = "+".join((item.get("change") or {}).get("actions") or [])
-        yield item.get("address", "<no address>"), actions, entry.get("reason", "")
+        yield item.get("address", "<no address>") + remarks(item), actions, entry.get("reason", "")
 
 
 def main():
@@ -207,12 +220,7 @@ def main():
                or rc.get("previous_address")]
     print(f"{len(changes)} address(es) with an action")
     for rc in changes:
-        mark = " (import)" if rc["change"].get("importing") else ""
-        if rc.get("deposed"):
-            mark += f" (deposed {rc['deposed']}, not the live object)"
-        if rc.get("previous_address"):
-            mark += f" (moved from {rc['previous_address']})"
-        print(f"  {'+'.join(rc['change']['actions'])}  {rc['address']}{mark}")
+        print(f"  {'+'.join(rc['change']['actions'])}  {rc['address']}{remarks(rc)}")
         for path in rc["change"].get("replace_paths") or []:
             print(f"    replaced because of: {named(path, rc['change'])}")
     updates = [rc for rc in changes if rc["change"]["actions"] == ["update"]]
