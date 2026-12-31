@@ -1,6 +1,6 @@
 # When a send fails or a peer is silent
 
-Start here. It gives a reason for each session that cannot be reached:
+Start here. `${CLAUDE_SKILL_DIR}` is the folder of this skill; put its full path in if the variable is empty. It gives a reason for each session that cannot be reached:
 
 ```bash
 python3 "${CLAUDE_SKILL_DIR}/scripts/peer-addr.py"
@@ -11,7 +11,7 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/peer-addr.py"
 1. **This session's permission check.** `SendMessage` can be denied before it leaves, mostly for briefs that tell a peer to run commands. Tell the user. **Do not reword the brief to get past the denial.**
 2. **The name.** An error for an unknown name carries the `[ref]` to use. Copy it and send again. An older ref does not work.
 3. **The receiver's gate.** A session with permissions bypassed holds messages for a person, and no error comes back.
-4. **The receiver's judgement.** It can decline, and `success: true` still comes back. Read its pane for the reason.
+4. **The receiver's judgement.** It can decline, and `success: true` still comes back. It must decline a request for something the sender was denied, and so must this session. Read its pane for the reason.
 
 ## The peer is up, but nothing arrives
 
@@ -49,7 +49,7 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/peer-addr.py"
 - **`agent start` never creates a pane.** Split first.
 - **Agent names are unique.** A session that herdr merely detected is called `claude`, so that name is usually taken.
 - **`interactive_ready` is often missing,** for any agent herdr did not start. Never use it as the test for readiness.
-- **`herdr agent read` prints text.** Every other command answers in JSON.
+- **`herdr agent read` and `herdr pane read` print text.** Most other commands answer in JSON.
 - **Check for an `error` key, not only the exit code.** Server errors go to stderr with exit 1, and wrong syntax exits 2.
 - **There is no window level.** Only `workspace`, `tab`, and `pane`.
 

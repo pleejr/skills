@@ -12,6 +12,8 @@ herdr pane split --current --direction down --cwd /path/to/review --no-focus
 herdr agent start reviewer --kind codex --pane wE:p8
 ```
 
+The new pane has the herdr server's environment, not this session's. Add `--env KEY=VALUE` for what the agent needs, and never a credential.
+
 Arguments after `--` go to that agent, so read its own help for them. On `agent_pane_busy`, try again for a few seconds.
 
 ## Drive it

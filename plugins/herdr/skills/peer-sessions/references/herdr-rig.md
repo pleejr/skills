@@ -1,7 +1,5 @@
 # Fleet flags, layouts by hand, worktrees, and forks
 
-`$PS` is `${CLAUDE_SKILL_DIR}/scripts` of the peer-sessions skill.
-
 ## `spawn-fleet.py` flags
 
 | Flag | Effect |
@@ -13,17 +11,17 @@
 | `--prefix <name>` | label for new tabs or workspaces; default `fleet`, giving `fleet-1` |
 | `--mkdir` | create a missing directory. Without it, a missing directory is an error |
 | `--model <model>` | the model for every peer |
-| `--claude-arg <flag>` | any other `claude` flag, repeatable |
+| `--claude-arg <flag>` | any other `claude` flag, repeatable. Join each part with `=`: `--claude-arg=--effort --claude-arg=high` |
 | `--timeout <seconds>` | how long to wait for the peers; default 120 |
 | `--permission-mode <mode>` | default `auto`. Never one that bypasses permissions |
 
-**Use `--no-focus` while the user is typing,** or their next key goes into a peer's prompt. Focus only ever moves to the first group.
+**Use `--no-focus` while the user is typing,** or their next key goes into a peer's prompt. With `tab` or `workspace`, focus only ever moves to the first group. With `split` and `--focus`, it follows every new pane.
 
 `split` needs `$HERDR_PANE_ID`, and gets too thin beyond three panes. `tab` needs `$HERDR_WORKSPACE_ID`.
 
 ## A pid the report does not show
 
-A peer stopped at the trust prompt has not registered yet. Read the pid from its pane, and check `argv` to be sure it is that peer before stopping it:
+**Find it before the teardown,** since closing a pane does not stop the `claude` inside. A peer stopped at the trust prompt has not registered yet. Read the pid from its pane, and check `argv` to be sure it is that peer before stopping it:
 
 ```bash
 herdr pane process-info --pane <pane_id>      # foreground_processes[].pid and argv
@@ -46,7 +44,7 @@ herdr api snapshot            # the whole layout in one call
 `agent start` needs a pane that already exists and shows a prompt. One peer beside this pane:
 
 ```bash
-herdr pane split --current --direction right --cwd /path/to/alpha --no-focus
+herdr pane split --current --direction right --cwd /path/to/alpha --no-focus --env CLAUDE_CONFIG_DIR="$CLAUDE_CONFIG_DIR"
 # → {"result":{"pane":{"pane_id":"wE:p4", …}}}
 herdr agent start alpha --kind claude --pane wE:p4 -- --name alpha --permission-mode auto
 ```
@@ -56,16 +54,16 @@ herdr agent start alpha --kind claude --pane wE:p4 -- --name alpha --permission-
 Two peers in one tab:
 
 ```bash
-herdr tab create --workspace "$HERDR_WORKSPACE_ID" --cwd /path/to/alpha --label fleet-1 --no-focus
+herdr tab create --workspace "$HERDR_WORKSPACE_ID" --cwd /path/to/alpha --label fleet-1 --no-focus --env CLAUDE_CONFIG_DIR="$CLAUDE_CONFIG_DIR"
 # → {"result":{"tab":{"tab_id":"wE:t3"},"root_pane":{"pane_id":"wE:p6"}}}
 herdr agent start alpha --kind claude --pane wE:p6 -- --name alpha --permission-mode auto
-herdr pane split --pane wE:p6 --direction down --cwd /path/to/beta --no-focus
+herdr pane split --pane wE:p6 --direction down --cwd /path/to/beta --no-focus --env CLAUDE_CONFIG_DIR="$CLAUDE_CONFIG_DIR"
 herdr agent start beta --kind claude --pane wE:p7 -- --name beta --permission-mode auto
 ```
 
 `herdr workspace create` returns the same, with `.result.workspace` added. Split wide panes `right` and tall ones `down`; `--ratio` gives one more room.
 
-**A new pane does not inherit this session's environment.** Its shell starts from the herdr server's. `spawn-fleet.py` passes on `CLAUDE_CONFIG_DIR`, `GH_CONFIG_DIR`, and a few more. By hand, add `--env KEY=VALUE` to `pane split`, `tab create`, or `workspace create`, or the peer may start with another account's settings. These values show in `ps`, so never pass a credential.
+**A new pane does not inherit this session's environment.** Its shell starts from the herdr server's. `spawn-fleet.py` passes on `CLAUDE_CONFIG_DIR`, `GH_CONFIG_DIR`, and a few more. By hand, pass each one that is set with `--env KEY=VALUE` on `pane split`, `tab create`, or `workspace create`, as above, or the peer may start with another account's settings. Leave out one that is not set. These values show in `ps`, so never pass a credential.
 
 ## Watch a peer, or hand it to the user
 
