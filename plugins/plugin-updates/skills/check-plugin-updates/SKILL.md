@@ -24,25 +24,28 @@ python3 "$S/check.py" --refresh    # looks every marketplace up now
 | `N current (looked up 2h ago)` | nothing to do |
 | `K outdated, N current`, then a line for each | those plugins are behind; the line shows installed → latest |
 | `the <name> marketplace clone is behind origin/main` | a local clone needs a pull before its updates can be seen |
+| `<plugin> is no longer in the <name> marketplace` | tell the user. The `uninstall` command beside it runs only if they ask for that |
 | `not checked: <name> (lookup failed)` | **unknown, and never to be reported as current** |
 
 A plugin without a version number counts as outdated only when its own directory changed in the marketplace.
 
 ## 2. Update after a yes
 
-1. **List the outdated plugins,** installed → latest, and ask whether to update them. **Run nothing before the user agrees.** "Update my plugins" is that agreement.
-2. **Run the commands the check printed, in order.** Do not write them from memory. For a local clone, the `git pull --ff-only` has to come before the update.
+1. **List the outdated plugins,** installed → latest, and any marketplace clone that is behind, whose commands update every plugin from it. Ask whether to update them. **Run nothing before the user says yes to that list.** "Update my plugins" starts this step, and is not that yes.
+2. **Run only the commands under `ACTION`, in order.** Do not write them from memory. For a local clone, the `git pull --ff-only` has to come before the update.
 3. **Run the check again,** and report what it says.
 4. **Tell the user to run `/reload-plugins` or start a new session.** Until then, this session keeps the old versions. Afterwards, the `restore` skill's section on reading the machine back lists what to check.
 5. **If `wiki-engine` was updated,** offer its own `update` skill, which records the new release in the vault.
 
 ## 3. When a marketplace is not checked
 
-The lookup never asks for a password or opens a keychain prompt. A private GitHub repository is tried over HTTPS and then over SSH, which works only if a key is already loaded. Otherwise, check the network and the marketplace's address.
+The lookup never asks for a password or opens a keychain prompt. A private GitHub repository is tried over HTTPS and then over SSH, which works only with a key that needs no prompt. If neither works, check the network and the address of the marketplace. **Then run the check with `--refresh`,** since a failed lookup is not tried again until the interval ends.
+
+**A failed lookup can also hide.** If an earlier copy of the marketplace is on disk, the check compares with that and shows no failure. When a release is expected and not shown, run `git ls-remote <address>` to see whether the marketplace can be reached.
 
 ## Settings
 
 - `PLUGIN_UPDATES_INTERVAL`: seconds between lookups of one marketplace, 86400 by default. The comparison itself runs in every session, and an update made since the last lookup forces a new one.
-- `PLUGIN_UPDATES_CHECK=0` turns the check off, with no banner.
+- `PLUGIN_UPDATES_CHECK=0` turns the check off, also when it is run by hand. It then prints nothing, which does not mean that all is current.
 
 **The hook must never run `claude`.** It uses only git and local files. After changing `check.py`, run `scripts/test-check.sh`, which needs no network.
