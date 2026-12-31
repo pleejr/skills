@@ -27,7 +27,7 @@ Implement `sessions()`, `send(session_id, text)`, and `focus(session_id)`, then 
 `HOSTS` in `hosts/__init__.py`. Start with `decision-inbox start --host <name>`.
 
 - Map every state to `WORKING`, `WAITING`, `BLOCKED`, or `UNKNOWN`. Only `WAITING` takes an answer.
-- Raise `HostError` when nothing was typed, and `HostTimeout` when that is unknown. The first is
+- Raise `HostError` when nothing was typed, and `HostUnsure` when that is unknown. The first is
   shown to the person as not sent, the second as not confirmed.
 - `send` must arrive as the person's own prompt. A channel that marks it as coming from another
   agent will be refused by the session.

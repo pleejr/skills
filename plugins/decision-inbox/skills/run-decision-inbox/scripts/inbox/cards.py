@@ -43,20 +43,23 @@ def parse(text):
     for start, end in reversed(fences(asked_text)):
         asked_text = asked_text[:start] + asked_text[end:]
     steps = ACTIONS.search(asked_text)
-    question, options = [], []
+    question, options, closing, gap = [], [], [], False
     for line in asked_text[:steps.start() if steps else None].splitlines():
         option = OPTION.match(line) or PLAIN.match(line)
         if option:
             options.append({"mark": option[1] or "", "title": option[2].strip().rstrip(":"),
                             "detail": option[3].lstrip(":., ").strip()})
+        elif options and line.strip() and gap and not line[0].isspace():
+            closing.append(line.strip())  # A remark after the list is not part of its last option.
         elif options and line.strip():
             options[-1]["detail"] = (options[-1]["detail"] + " " + line.strip()).strip()
         elif line.strip():
             question.append(line.strip())
+        gap = not line.strip()
     standing = [o for o in options if o["title"].lower().startswith(STANDING)]
     asked = " ".join(question)
     return {
-        "kind": "decision", "question": asked, "context": text[:found.start()].strip(),
+        "kind": "decision", "question": asked, "context": "\n\n".join(filter(None, [text[:found.start()].strip(), *closing])),
         "options": [o for o in options if o not in standing], "standing": standing,
         "hardStop": bool(re.search(r"\bhard stop\b", asked, re.I)),
     }

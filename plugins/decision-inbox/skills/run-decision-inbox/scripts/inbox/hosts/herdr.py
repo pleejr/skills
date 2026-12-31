@@ -3,9 +3,11 @@ import json
 import shutil
 import subprocess
 
-from ..model import BLOCKED, UNKNOWN, WAITING, WORKING, Host, HostError, HostTimeout, Session
+from ..model import BLOCKED, UNKNOWN, WAITING, WORKING, Host, HostError, HostUnsure, Session
 
 STATES = {"working": WORKING, "idle": WAITING, "done": WAITING, "blocked": BLOCKED}
+# The refusals that come before any input. After any other failure the text may be in.
+NOT_SENT = ("agent_blocked", "agent_not_found")
 
 
 class Herdr(Host):
@@ -18,7 +20,7 @@ class Herdr(Host):
             done = self._run([binary, *args], stdin=subprocess.DEVNULL, capture_output=True,
                              text=True, timeout=15)
         except subprocess.TimeoutExpired as error:
-            raise HostTimeout("herdr did not answer in time") from error
+            raise HostUnsure("herdr did not answer in time") from error
         except OSError as error:
             raise HostError(f"herdr could not run: {error}") from error
         reply = {}
@@ -30,15 +32,22 @@ class Herdr(Host):
                 continue
         failure = reply.get("error") if isinstance(reply, dict) else None
         if failure:
-            raise HostError(f"herdr: {failure.get('message') or failure.get('code')}")
+            kind = HostError if failure.get("code") in NOT_SENT else HostUnsure
+            raise kind(f"herdr: {failure.get('message') or failure.get('code')}")
         if done.returncode:
-            raise HostError(f"herdr exited {done.returncode}: {(done.stderr or done.stdout).strip()[:300]}")
-        return reply.get("result", {})
+            raise HostUnsure(f"herdr exited {done.returncode}: {(done.stderr or done.stdout).strip()[:300]}")
+        return reply.get("result", {}) if isinstance(reply, dict) else {}
+
+    def _list(self, noun, key):
+        found = self._call(noun, "list").get(key)
+        if found is None:  # An unreadable reply must not look like an empty inbox.
+            raise HostError(f"herdr {noun} list gave no {key}")
+        return found
 
     def sessions(self):
-        spaces = {w["workspace_id"]: w for w in self._call("workspace", "list").get("workspaces", [])}
+        spaces = {w["workspace_id"]: w for w in self._list("workspace", "workspaces")}
         found = []
-        for agent in self._call("agent", "list").get("agents", []):
+        for agent in self._list("agent", "agents"):
             native = (agent.get("agent_session") or {}).get("value")
             if not native or not agent.get("pane_id"):
                 continue

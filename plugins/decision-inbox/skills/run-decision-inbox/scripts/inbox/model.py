@@ -13,8 +13,8 @@ class HostError(Exception):
     """The host refused or failed. The message is shown to the person."""
 
 
-class HostTimeout(HostError):
-    """The host did not answer in time, so the text may or may not have gone in."""
+class HostUnsure(HostError):
+    """The host failed in a way that leaves it open whether the text went in."""
 
 
 @dataclass(frozen=True)

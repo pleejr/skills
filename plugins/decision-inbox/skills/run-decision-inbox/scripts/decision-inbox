@@ -6,9 +6,11 @@
   decision-inbox list     print the current cards as JSON, without a server
 """
 import argparse
+import fcntl
 import json
 import os
 import secrets
+import socket
 import subprocess
 import sys
 import time
@@ -62,14 +64,31 @@ def is_running(state):
         return False
 
 
+def is_taken(state):
+    """Whether something answers on the saved port."""
+    try:
+        socket.create_connection(("127.0.0.1", state["port"]), timeout=1).close()
+        return True
+    except (OSError, KeyError, OverflowError):
+        return False
+
+
 def make_board(folder, host):
     return Board(HOSTS[host](), {name: reader() for name, reader in READERS.items()}, folder / "answers.jsonl")
 
 
 def start(folder, host):
+    with (folder / "start.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # Two starts at once would leave a server nobody can stop.
+        start_locked(folder, host)
+
+
+def start_locked(folder, host):
     state = read_state(folder)
     running = is_running(state)
     if not running:
+        if is_taken(state):
+            state = {}  # Another program has the port, and the check above showed it the secret.
         write_state(folder, {"port": state.get("port", 0), "token": state.get("token") or secrets.token_hex(16)})
         with (folder / "server.log").open("w") as log:
             child = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "serve", "--host", host],

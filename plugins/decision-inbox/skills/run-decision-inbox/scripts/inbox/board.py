@@ -7,7 +7,7 @@ import time
 from datetime import datetime
 
 from .cards import parse
-from .model import BLOCKED, WAITING, HostError, HostTimeout
+from .model import BLOCKED, WAITING, HostError, HostUnsure
 
 ORDER = {"decision": 0, "blocked": 1, "action": 2, "idle": 3}
 LIMIT = 4000
@@ -71,7 +71,7 @@ class Board:
                 raise Refused(500, f"Nothing was sent, because the log cannot be written: {error}") from error
             try:
                 self.host.send(session_id, sent)
-            except HostTimeout:
+            except HostUnsure:
                 pass  # It may have gone in, so look for it as usual.
             except HostError as error:
                 self._outcome(session, message_id, sent, "failed")

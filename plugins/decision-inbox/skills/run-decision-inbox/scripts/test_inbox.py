@@ -12,7 +12,7 @@ from inbox.agents.claude_code import ClaudeCode
 from inbox.board import Board, Refused
 from inbox.cards import parse
 from inbox.hosts.herdr import Herdr
-from inbox.model import BLOCKED, WAITING, WORKING, Host, HostError, HostTimeout, Session
+from inbox.model import BLOCKED, WAITING, WORKING, Host, HostError, HostUnsure, Session
 from inbox.server import bind
 
 ASK = """Did the work.
@@ -96,6 +96,11 @@ class Cards(unittest.TestCase):
         card = parse("**Decision:** Go?\n1. **A**: x\n```\n1. echo\n```\n2. **B**: y\n\n**Actions:**\n1. Log in")
         self.assertEqual([o["title"] for o in card["options"]], ["A", "B"])
 
+    def test_a_closing_remark_is_not_part_of_an_option(self):
+        card = parse("**Decision:** Go?\n\n1. **A**: keep\n\n   indented\n2. **B**: drop\n\nI recommend A.")
+        self.assertEqual([o["detail"] for o in card["options"]], ["keep indented", "drop"])
+        self.assertEqual(card["context"], "I recommend A.")
+
     def test_fences_close_only_on_their_own_mark(self):
         self.assertEqual(parse("````\n```\n**Decision:** Fake?\n```\n````")["kind"], "idle")
         self.assertEqual(parse("```echo hi```\n**Decision:** Real?")["kind"], "decision")
@@ -156,9 +161,9 @@ class Answering(Case):
             self.board.answer("p1", "m1", "yes")
         self.assertEqual(self.host.sent, [])
 
-    def test_a_host_timeout_is_unconfirmed(self):
+    def test_an_unsure_host_is_unconfirmed(self):
         def late(text):
-            raise HostTimeout("late")
+            raise HostUnsure("late")
         self.host.on_send = late
         self.assertFalse(self.board.answer("p1", "m1", "yes"))
         self.assertEqual(self.outcomes(), ["sending", "unconfirmed"])
@@ -198,6 +203,15 @@ class HerdrCli(unittest.TestCase):
         host = Herdr(lambda *a, **k: subprocess.CompletedProcess(a, 1, "", reply))
         with self.assertRaisesRegex(HostError, "agent is blocked"):
             host.send("p1", "x")
+
+    def test_other_failures_may_have_been_sent(self):
+        for out, err in (("", '{"error":{"code":"timeout"}}'), ("", "broken pipe")):
+            with self.assertRaises(HostUnsure):
+                Herdr(lambda *a, **k: subprocess.CompletedProcess(a, 1, out, err)).send("p1", "x")
+
+    def test_an_unreadable_list_is_not_empty(self):
+        with self.assertRaises(HostError):
+            Herdr(lambda *a, **k: subprocess.CompletedProcess(a, 0, "", "")).sessions()
 
 
 class Http(Case):

@@ -172,7 +172,7 @@ function open(c) { current = key(c); notice = null; draw(); status() }
 function status(problem) {
   const line = $('#status'), n = cards.filter(c => c.kind !== 'idle').length
   line.className = problem || notice?.bad ? 'bad' : ''
-  const text = problem || notice?.text || `${n} waiting on you`
+  const text = problem || [notice?.text, `${n} waiting on you`].filter(Boolean).join('. ').replace('..', '.')
   if (line.textContent !== text) line.textContent = text
   document.title = n ? `(${n}) Decision Inbox` : 'Decision Inbox'
 }
