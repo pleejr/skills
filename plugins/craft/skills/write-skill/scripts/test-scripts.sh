@@ -23,12 +23,14 @@ cat "$CLAUDE_CONFIG_DIR"/skills/*/SKILL.md > "$SNAP"
   { sleep 3; touch "$SNAP.child"; } &
   sleep 3; touch "$SNAP.survived"; exit; }
 echo "$@" > "$SNAP.args"
-[ -n "${LOOK:-}" ] && { ls .. > "$SNAP.beside"; rm -rf "$TMPDIR"/trigger-eval-*/backup; }
-[ -n "${ORPHAN:-}" ] && { sleep 6 & }
-[ -n "${NOINIT:-}" ] || printf '{"type":"system","subtype":"init","tools":[%s]}\n' "${TOOLS:-\"Read\",\"Skill\"}"
+[ -n "${LOOK:-}" ] && { ls -a .. >> "$SNAP.beside"; rm -rf "$CLAUDE_CONFIG_DIR"/.trigger-eval-*/original; }
+[ -n "${ORPHAN:-}" ] && { python3 -c 'import os,time; os.setsid(); time.sleep(8)' & }
+[ -n "${PAIR:-}" ] && { mkdir "$SNAP.pair" 2>/dev/null || touch "$SNAP.overlap"; sleep 0.5; rmdir "$SNAP.pair"; }
+[ -n "${NOINIT:-}" ] || printf '{"type":"system","subtype":"init","tools":[%s]%s}\n' "${TOOLS:-\"Read\",\"Skill\"}" "${LOADED:+,\"skills\":[\"$LOADED\"]}"
+[ -n "${ONLYRESULT:-}" ] && { echo '{"type":"result"}'; exit; }
 [ -n "${TOOLS:-}" ] && { sleep 1; touch "$SNAP.acted"; }
 [ -n "${HANGLATE:-}" ] && [ "$2" != q0 ] && { sleep 2; touch "$SNAP.late"; }
-case "$*" in *LIMIT*) echo '{"type":"result","subtype":"success","is_error":true}'; exit;; esac
+case "$*${LIMITED:-}" in *LIMIT*) echo '{"type":"result","subtype":"success","is_error":true}'; exit;; esac
 printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"%s"}}]}}\n' "$ROUTED"
 [ -n "${LINGER:-}" ] && { sleep 1; touch "$SNAP.acted"; }
 [ -n "${EMPTY:-}" ] && cat <<'J'
@@ -36,13 +38,14 @@ printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Ski
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b1","content":""}]}}
 J
 [ -n "${ORPHAN:-}" ] && exit
+case "$*" in *BADEND*) echo '{"type":"result","subtype":"error_during_execution"}'; exit;; esac
 echo '{"type":"result"}'
 S
 chmod +x "$T/bin/claude"
 ev() { env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED="$ROUTED" HANG="${HANG:-}" TOOLS="${TOOLS:-}" LINGER="${LINGER:-}" \
        python3 "$HERE/trigger_eval.py" --skill demo-skill --eval-set "$T/set.json" --runs 1 "$@"; }
 
-export LOOK="" ORPHAN="" NOINIT="" TRIGGER_EVAL_TEST_GAP=""
+export LOOK="" ORPHAN="" NOINIT="" PAIR="" LOADED="" ONLYRESULT="" LIMITED="" TRIGGER_EVAL_TEST_GAP=""
 echo "trigger_eval.py"
 ROUTED=demo-skill; out="$(ev)"
 case "$out" in *'"passed": 1'*) ok "an installed skill is scored";; *) bad "installed run: $out";; esac
@@ -58,7 +61,7 @@ ROUTED=new-demo; ev --as-name new-demo >/dev/null
 has "$SNAP" "Real folded description" && ok "--as-name keeps a folded description" || bad "folded description lost: $(head -3 "$SNAP" | tr '\n' '|')"
 has "$SNAP" "name: new-demo" && ok "--as-name installs the candidate name" || bad "candidate name absent"
 ROUTED=demo-skill; ev --description "CANDIDATE TEXT" >/dev/null
-has "$SNAP" "description: CANDIDATE TEXT" && ! has "$SNAP" "Real folded" && ok "--description replaces the whole old description" || bad "candidate description wrong"
+has "$SNAP" 'description: "CANDIDATE TEXT"' && ! has "$SNAP" "Real folded" && ok "--description replaces the whole old description" || bad "candidate description wrong"
 has "$SNAP" "allowed-tools: Bash" && ok "a candidate keeps the other frontmatter keys" || bad "allowed-tools dropped from the candidate"
 rm -f "$SNAP"; ev --description "$(printf 'one\ntwo')" >/dev/null 2>&1
 [ ! -e "$SNAP" ] && ok "a description with a line break is refused before anything is swapped" || bad "a multi-line candidate was installed, which breaks the frontmatter"
@@ -91,17 +94,38 @@ out="$(ev --eval-set "$T/limit.json")"
 case "$out" in *'"unscorable": 1'*) ok "a session that ends in an error is not a score";; *) bad "an error was scored: $out";; esac
 NOINIT=1; out="$(ev)"; NOINIT=""
 case "$out" in *'"instrument": "FAILURE"'*"did not list"*) ok "a session that does not list its tools stops the run";; *) bad "an unlisted session was scored: $out";; esac
+NOINIT=1; ONLYRESULT=1; out="$(ev)"; NOINIT=""; ONLYRESULT=""
+case "$out" in *'"instrument": "FAILURE"'*"did not list"*) ok "also when it gives only a result";; *) bad "a bare result was scored: $out";; esac
+LOADED=other-skill; out="$(ev)"; LOADED=demo-skill; out2="$(ev)"; LOADED=""
+case "$out" in *"did not load demo-skill"*) ok "a session that did not load the skill stops the run";; *) bad "a skill that never loaded was scored: $out";; esac
+case "$out2" in *'"passed": 1'*) ok "and one that did is scored";; *) bad "a loaded skill was refused: $out2";; esac
+LIMITED=LIMIT; out="$(ev)"; LIMITED=""
+case "$out" in *"every control session failed"*) ok "a limit during the control is named as one";; *) bad "a limit was blamed on the description: $out";; esac
+PAIR=1; ev >/dev/null; PAIR=""; [ ! -e "$SNAP.overlap" ] && ok "the two control sessions do not overlap" || bad "the controls ran together"
 rm -f "$SNAP"; ev --as-name "" >/dev/null 2>&1
 [ ! -e "$SNAP" ] && ok "an empty candidate name is refused" || bad "an empty name scored the installed skill"
 rm -f "$SNAP"; ev --description "" >/dev/null 2>&1
 [ ! -e "$SNAP" ] && ok "an empty candidate description is refused" || bad "an empty candidate scored the installed text"
-ev --description "one --- two" >/dev/null; has "$SNAP" "description: one --- two" && has "$SNAP" "allowed-tools: Bash" && ok "dashes inside a candidate are kept" || bad "dashes broke the candidate"
+ev --description "one --- two" >/dev/null; has "$SNAP" 'description: "one --- two"' && has "$SNAP" "allowed-tools: Bash" && ok "dashes inside a candidate are kept" || bad "dashes broke the candidate"
 printf -- '---\nname: demo-skill\ndescription: a --- b\nallowed-tools: Bash\n---\nbody\n' > "$SKILL"
-ev --description "NEW" >/dev/null; printf -- '---\nname: demo-skill\ndescription: NEW\nallowed-tools: Bash\n---\nbody\n' | cmp -s - "$SNAP" && ok "dashes inside the installed description are not the delimiter" || bad "the installed text was split at the wrong dashes"
+ev --description "NEW" >/dev/null; printf -- '---\nname: demo-skill\ndescription: "NEW"\nallowed-tools: Bash\n---\nbody\n' | cmp -s - "$SNAP" && ok "dashes inside the installed description are not the delimiter" || bad "the installed text was split at the wrong dashes"
 cp "$T/original" "$SKILL"
 mv "$T/cfg/skills/demo-skill" "$T/real"; ln -s "$T/real" "$T/cfg/skills/demo-skill"
 ev --description "LINKED" >/dev/null
 [ "$(readlink "$T/cfg/skills/demo-skill")" = "$T/real" ] && cmp -s "$T/real/SKILL.md" "$T/original" && ok "a linked skill comes back as a link" || bad "the link became a copy"
+rm "$T/cfg/skills/demo-skill"; mv "$T/real" "$T/cfg/skills/demo-skill"
+mv "$SKILL" "$T/ext.md"; ln -s "$T/ext.md" "$SKILL"; ev --description "THROUGH" >/dev/null
+has "$SNAP" THROUGH && [ "$(readlink "$SKILL")" = "$T/ext.md" ] && cmp -s "$T/ext.md" "$T/original" && ok "a linked SKILL.md is not written through" || bad "the candidate was written into the user's own file"
+rm "$SKILL"; mv "$T/ext.md" "$SKILL"
+mkdir "$T/cfg/skills/demo-skill/data"; echo x > "$T/cfg/skills/demo-skill/data/f"; chmod 555 "$T/cfg/skills/demo-skill/data"; ev --description "LOCKED" >/dev/null 2>&1
+has "$SNAP" LOCKED && cmp -s "$SKILL" "$T/original" && [ -z "$(ls -d "$T"/cfg/.trigger-eval-* 2>/dev/null)" ] && ok "a skill with a read-only folder is restored, and nothing is left" || bad "a read-only folder broke the restore"
+chmod 755 "$T/cfg/skills/demo-skill/data"; rm -r "$T/cfg/skills/demo-skill/data"
+rm -f "$SNAP"; HANG=1; ( exec env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED=x HANG=1 python3 -c 'import os,signal,sys
+signal.signal(signal.SIGQUIT, signal.SIG_DFL); os.execvp("python3", ["python3", *sys.argv[1:]])' "$HERE/trigger_eval.py" --skill demo-skill --eval-set "$T/set.json" --runs 1 --description QUIT ) >/dev/null 2>&1 & pid=$!
+for _ in $(seq 50); do [ -s "$SNAP" ] && break; sleep 0.1; done; kill -QUIT "$pid"; wait "$pid" 2>/dev/null; HANG=""
+has "$SNAP" QUIT && cmp -s "$SKILL" "$T/original" && ok "Ctrl-\\ restores the skill too" || bad "SIGQUIT left the candidate installed"
+mkdir -p "$T/cfg/.trigger-eval-old/original"; rm -f "$SNAP"; out="$(ev --description AGAIN 2>&1)"; rm -r "$T/cfg/.trigger-eval-old"
+[ ! -e "$SNAP" ] && case "$out" in *"cut off"*) true;; *) false;; esac && ok "a run after one that was cut off refuses, and says where the skill is" || bad "a lost skill was ignored: $out"
 printf '[{"detector_control":true,"should_trigger":true,"task":"t","fixture":{"a":"b"}},{"should_trigger":true,"task":"u"}]' > "$T/mid.json"
 mid() { env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED=demo-skill TOOLS="${TOOLS:-}" EMPTY="${EMPTY:-}" HANG="${HANG:-}" \
         python3 "$HERE/trigger_eval.py" --skill demo-skill --mid-task-set "$T/mid.json" --runs 1; }
@@ -117,12 +141,18 @@ for _ in $(seq 50); do [ -s "$SNAP" ] && break; sleep 0.1; done; kill -TERM "$pi
 LOOK=1; for name in "" new-demo; do
   env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED="${name:-demo-skill}" python3 "$HERE/trigger_eval.py" --skill demo-skill \
     --mid-task-set "$T/mid.json" --runs 1 --description LOOKED ${name:+--as-name "$name"} >/dev/null 2>&1
-  has "$SNAP.beside" backup && bad "a session can see the backup beside its folder"
-  cmp -s "$SKILL" "$T/original" && [ ! -e "$T/cfg/skills/new-demo" ] && ok "the skill survives a session that removes the backup (${name:-same name})" || { bad "the skill was lost with its backup"; mkdir -p "$T/cfg/skills/demo-skill"; cp "$T/original" "$SKILL"; rm -rf "$T/cfg/skills/new-demo"; }
+  grep -qE "original|candidate" "$SNAP.beside" && bad "a session can see the installed skill beside its folder"
+  [ ! -L "$T/cfg/skills/demo-skill" ] && has "$SNAP" LOOKED || bad "(the candidate was not tested on a real folder)"
+  cmp -s "$SKILL" "$T/original" && [ ! -e "$T/cfg/skills/new-demo" ] && ok "the skill survives a session that removes the original (${name:-same name})" || { bad "the skill was lost with the original"; mkdir -p "$T/cfg/skills/demo-skill"; cp "$T/original" "$SKILL"; rm -rf "$T/cfg/skills/new-demo"; }
 done; LOOK=""; rm -rf "$T/tmp"/*
 ORPHAN=1; SECONDS=0; EMPTY="" ; env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED=x python3 "$HERE/trigger_eval.py" --skill demo-skill \
   --mid-task-set "$T/mid.json" --runs 1 --timeout 1 >/dev/null; ORPHAN=""
 [ "$SECONDS" -lt 6 ] && ok "the time limit holds when a command keeps the output open" || bad "a left-over command held the run for $SECONDS s"
+NOINIT=1; out="$(mid)"; NOINIT=""
+case "$out" in *'"instrument": "FAILURE"'*"did not list"*) ok "a mid-task session that does not list its tools stops the run";; *) bad "an unlisted mid-task session was scored: $out";; esac
+printf '[{"detector_control":true,"should_trigger":true,"task":"t","fixture":{"a":"b"}},{"should_trigger":true,"task":"BADEND"}]' > "$T/midlimit.json"
+out="$(env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED=demo-skill python3 "$HERE/trigger_eval.py" --skill demo-skill --mid-task-set "$T/midlimit.json" --runs 1)"
+case "$out" in *'"unscorable": 1'*) ok "a mid-task session that ends in an error is not a score";; *) bad "a mid-task error was scored: $out";; esac
 TOOLS='"Bash","mcp__chat__send"'; out="$(mid)"; TOOLS=""
 case "$out" in *'"instrument": "FAILURE"'*mcp__chat__send*) ok "a connector in a mid-task session stops the run";; *) bad "an unsafe mid-task session was scored: $out";; esac
 

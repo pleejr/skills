@@ -60,6 +60,7 @@ MID_TASK_OFFERED = MID_TASK_TOOLS + ["Edit", "Write"]
 
 CHILDREN = set()   # running sessions, so a killed run can stop them too
 STOPPING = False
+SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGQUIT)
 # Held while a session or its fixture is made, and taken for good by the signal handler, so
 # that nothing new can appear while it cleans up. The handler runs on the main thread, so
 # sessions start only on pool threads.
@@ -77,34 +78,50 @@ def start_session(args, **kw):
         return p
 
 
+def descendants(pid):
+    """The process and all that it started, each with its process group."""
+    family = {pid: pid}
+    try:
+        table = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid="], capture_output=True, text=True, timeout=10).stdout
+        rows = [tuple(map(int, line.split())) for line in table.splitlines()]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return family  # the session's own group is still stopped
+    grew = True
+    while grew:
+        grew = False
+        for child, parent, group in rows:
+            if parent in family and child not in family:
+                family[child] = group
+                grew = True
+    return family
+
+
+def send(how, number, signum):
+    try:
+        how(number, signum)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
 def stop_session(p):
     """Stop a session and the commands it is running.
 
     A session runs its Bash commands in process groups of their own, so killing its group is
-    not enough. Find the descendants first: once the session is gone, nothing links them to it.
-    A background command whose own shell has already ended is not found.
+    not enough. Freeze what is found and look again until nothing new appears, so that a command
+    that is just starting is found too. Then kill it all: once the session is gone, nothing
+    links the others to it. A background command whose own shell has already ended is not found.
     """
     if p.returncode is not None:
         return  # reaped: the process ID may belong to another program by now
-    groups, family = {p.pid}, {p.pid}
-    try:
-        table = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid="], capture_output=True, text=True, timeout=10).stdout
-        rows = [tuple(map(int, line.split())) for line in table.splitlines()]
-        grew = True
-        while grew:
-            grew = False
-            for pid, parent, group in rows:
-                if parent in family and pid not in family:
-                    family.add(pid)
-                    groups.add(group)
-                    grew = True
-    except (OSError, ValueError, subprocess.SubprocessError):
-        pass  # the session's own group is still stopped
-    for group in groups - {os.getpgrp()}:
-        try:
-            os.killpg(group, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
+    frozen = {}
+    while found := {pid: group for pid, group in descendants(p.pid).items() if pid not in frozen}:
+        for pid in found:
+            send(os.kill, pid, signal.SIGSTOP)
+        frozen.update(found)
+    for group in set(frozen.values()) - {os.getpgrp()}:
+        send(os.killpg, group, signal.SIGKILL)
+    for pid in frozen:
+        send(os.kill, pid, signal.SIGKILL)
 
 
 def twice(fn, *args):
@@ -129,13 +146,15 @@ def events(p, expired):
         yield rest.decode("utf-8", "replace")
 
 
-def check_tools(event, allowed):
-    """Refuse a session unless it says which tools it has, and all of them are allowed."""
+def check_session(event, allowed, skill_name):
+    """Refuse a session unless it lists its tools, all are allowed, and the skill is loaded."""
     if not isinstance(event.get("tools"), list):
-        raise UnsafeSession("the session did not list its tools")
+        raise BadSession("a test session did not list its tools")
     extra = sorted(set(event["tools"]) - set(allowed))
     if extra:
-        raise UnsafeSession(", ".join(extra[:5]))
+        raise BadSession(f"a test session had tools outside the allowed list ({', '.join(extra[:5])})")
+    if isinstance(event.get("skills"), list) and skill_name not in event["skills"]:
+        raise BadSession(f"the session did not load {skill_name}, so its SKILL.md may not parse")
 
 
 def went_wrong(result):
@@ -143,8 +162,8 @@ def went_wrong(result):
     return bool(result.get("is_error")) or result.get("subtype", "success") != "success"
 
 
-class UnsafeSession(Exception):
-    """A test session has a tool outside the list for its mode, or does not list its tools."""
+class BadSession(Exception):
+    """A test session whose result would mean nothing, or that could do harm."""
 
 
 def run_query(query: str, skill_name: str, model: str, timeout: int, cwd: str) -> bool | None:
@@ -165,11 +184,11 @@ def run_query(query: str, skill_name: str, model: str, timeout: int, cwd: str) -
             except ValueError:
                 continue
             if e.get("type") == "system" and e.get("subtype") == "init":
-                check_tools(e, PROMPT_TOOLS)
+                check_session(e, PROMPT_TOOLS, skill_name)
                 checked = True
+            elif e.get("type") in ("assistant", "result") and not checked:
+                check_session({}, PROMPT_TOOLS, skill_name)
             elif e.get("type") == "assistant":
-                if not checked:
-                    check_tools({}, PROMPT_TOOLS)
                 for c in e.get("message", {}).get("content", []):
                     if (c.get("type") == "tool_use" and c.get("name") == "Skill"
                             and c.get("input", {}).get("skill") == skill_name):
@@ -250,10 +269,10 @@ def run_mid_task(item, skill_name, model, timeout, root):
                     continue
                 parsed.append(e)
                 if e.get("type") == "system" and e.get("subtype") == "init":
-                    check_tools(e, MID_TASK_OFFERED)
+                    check_session(e, MID_TASK_OFFERED, skill_name)
                     checked = True
-                elif e.get("type") == "assistant" and not checked:
-                    check_tools({}, MID_TASK_OFFERED)
+                elif e.get("type") in ("assistant", "result") and not checked:
+                    check_session({}, MID_TASK_OFFERED, skill_name)
                 elif e.get("type") == "result":
                     break
         finally:
@@ -432,8 +451,17 @@ def candidate_text(text, name, desc=None):
         if block.startswith("name:"):
             keys[i] = f"name: {name}\n"
         elif block.startswith("description:") and desc:
-            keys[i] = f"description: {desc.strip()}\n"
+            # In quotes: a bare ": " in the text is not YAML. Claude Code repairs that, but not
+            # beside a field folded over several lines, and then it drops the whole skill.
+            keys[i] = f"description: {json.dumps(desc.strip(), ensure_ascii=False)}\n"
     return "---" + "".join(keys) + "---" + body
+
+
+def discard(folder):
+    """Remove a folder of ours, even when a skill was copied into it with read-only folders."""
+    for root, _, _ in os.walk(folder):
+        os.chmod(root, 0o700)
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 def main():
@@ -479,76 +507,91 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         sys.exit(f"trigger_eval: another run is testing a skill in {live.parent}; wait for it to end")
-    tmpdir = tempfile.mkdtemp(prefix="trigger-eval-")
-    # Sessions work in a folder apart from the backup, so that none can read or remove it.
-    work = tempfile.mkdtemp(prefix="trigger-eval-work-")
-    text = (live / "SKILL.md").read_text()
-    backup = pathlib.Path(tmpdir) / "backup"
-    swapped = False
-    link = os.readlink(live) if os.path.islink(live) else None
-    target = a.skill
+    target, staged = a.skill, live
     if a.as_name:
         target = (a.skill.split(":")[0] + ":" if ":" in a.skill else "") + a.as_name
-    staged = live.parent / a.as_name if a.as_name else live
-    if a.as_name and staged.exists():
-        sys.exit(f"trigger_eval: {staged} already exists — a candidate name must be unused")
+        staged = live.parent / a.as_name
+        if os.path.lexists(staged):
+            sys.exit(f"trigger_eval: {staged} already exists — a candidate name must be unused")
+    # The installed skill is set aside by renaming it, never copied and deleted, so it comes back
+    # exactly as it was, a link included. The folder for it is outside skills/, where nothing
+    # loads it, and on the same disk. Whether it has to be put back is read from the disk.
+    home = live.parent.resolve().parent
+    for left in home.glob(".trigger-eval-*/original"):
+        sys.exit(f"trigger_eval: a run that was cut off left the installed skill at {left}; "
+                 "move it back to its place, then remove that folder")
+    raw = (live / "SKILL.md").read_bytes()
+    hold = work = original = None
+    swapping = False
+
+    def put_back():
+        if os.path.lexists(original):
+            if os.path.lexists(staged):
+                os.rename(staged, hold / "used")
+            os.rename(original, live)
+        elif swapping and not same():
+            # The original is gone. The candidate differs from it in SKILL.md only.
+            if staged != live and os.path.lexists(staged):
+                os.rename(staged, live)
+            live.mkdir(exist_ok=True)
+            (live / "SKILL.md").write_bytes(raw)
+            print(f"trigger_eval: the installed skill had been removed; made {live} again from the "
+                  "candidate's files", file=sys.stderr)
+
+    def same():
+        return (live / "SKILL.md").is_file() and (live / "SKILL.md").read_bytes() == raw
 
     def cleanup():
-        """Put the installed skill back, and trust it only once its SKILL.md is there."""
-        nonlocal swapped
-        keep = False
-        if swapped and not link and staged.is_dir() and not (backup / "SKILL.md").is_file():
-            # The backup is gone. The candidate differs from the original in SKILL.md only.
-            if staged != live:
-                os.rename(staged, live)
-            (live / "SKILL.md").write_text(text)
-            swapped = False
-            print(f"trigger_eval: the backup was gone; restored {live} from the candidate's files", file=sys.stderr)
-        if swapped:
-            for d in {staged, live}:
-                if os.path.islink(d):
-                    os.unlink(d)
-                else:
-                    shutil.rmtree(d, ignore_errors=True)
-            if link:
-                os.symlink(link, live)
+        """Put the installed skill back, and trust it only once its SKILL.md is the old one."""
+        if hold:
+            try:
+                put_back()
+                trouble = "" if same() else "its SKILL.md is not the old one"
+            except OSError as e:
+                trouble = str(e)
+            if trouble:
+                print(f"trigger_eval: RESTORE FAILED for {live}: {trouble}. Look in {hold}", file=sys.stderr)
             else:
-                shutil.copytree(str(backup), str(live), symlinks=True)
-            swapped = False
-            if not (live / "SKILL.md").is_file():
-                print(f"trigger_eval: RESTORE FAILED — {live} has no SKILL.md; backup kept at {backup}", file=sys.stderr)
-                keep = True
-        if not keep:
-            shutil.rmtree(tmpdir, ignore_errors=True)
-        shutil.rmtree(work, ignore_errors=True)
+                discard(hold)
+        if work:
+            discard(work)
 
     def killed(signum, _frame):
         # `finally` does not run on a signal, and unwinding would wait for every
         # running query, so restore here and leave at once.
         global STOPPING
-        STOPPING = True
-        STARTING.acquire()  # a session that was starting is in CHILDREN now, and no other can start
-        for p in list(CHILDREN):
-            stop_session(p)
-        cleanup()
-        os._exit(128 + signum)
+        for s in SIGNALS:
+            signal.signal(s, signal.SIG_IGN)
+        try:
+            STOPPING = True
+            STARTING.acquire()  # a session that was starting is in CHILDREN now, and no other can start
+            for p in list(CHILDREN):
+                stop_session(p)
+            cleanup()
+        finally:
+            os._exit(128 + signum)
 
-    for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    for s in SIGNALS:
         signal.signal(s, killed)
     try:
+        # Sessions work somewhere else, so that none comes upon the installed skill.
+        work = tempfile.mkdtemp(prefix="trigger-eval-work-")
         if a.description or a.as_name:
-            # The backup is complete before anything installed is touched.
-            shutil.copytree(str(live), str(backup), symlinks=True)
-            swapped = True
-            if os.path.islink(live):
-                os.unlink(live)
-            else:
-                shutil.rmtree(live)
+            made = pathlib.Path(tempfile.mkdtemp(prefix=".trigger-eval-", dir=home))
+            original = made / "original"
+            hold = made
             # Copy the whole skill, not just SKILL.md, so a body that names its own
             # scripts still resolves under the candidate name.
-            shutil.copytree(str(backup), str(staged), symlinks=True)
-            (staged / "SKILL.md").write_text(
-                candidate_text(text, target.split(":")[-1], a.description))
+            candidate = hold / "candidate"
+            linked = os.path.islink(live)
+            shutil.copytree(live, candidate, symlinks=not linked, ignore_dangling_symlinks=linked)
+            os.chmod(candidate, 0o755)
+            (candidate / "SKILL.md").unlink()  # it may be a link to a file that is not ours
+            (candidate / "SKILL.md").write_text(
+                candidate_text(raw.decode().replace("\r\n", "\n"), target.split(":")[-1], a.description))
+            swapping = True
+            os.rename(live, original)
+            os.rename(candidate, staged)
 
         cwd = os.path.join(work, "cwd")
         os.mkdir(cwd)
@@ -598,7 +641,9 @@ def main():
             if not any(c is True for c in ctrl):
                 print(json.dumps({"instrument": "FAILURE", "control_query": control,
                                   "control_runs": ctrl,
-                                  "note": "control did not trigger — results would be meaningless"}, indent=1))
+                                  "note": "every control session failed, such as at a usage limit — nothing was measured"
+                                          if all(c is None for c in ctrl) else
+                                          "control did not trigger — results would be meaningless"}, indent=1))
                 return 2
             results = evaluate(target, eval_set, a.model, a.runs, a.workers, a.timeout, cwd)
             scored = [r for r in results if r["pass"] is not None]
@@ -612,9 +657,8 @@ def main():
 
         print(json.dumps(out, indent=1))
         return 0
-    except UnsafeSession as e:
-        print(json.dumps({"instrument": "FAILURE",
-                          "note": f"a test session had tools outside the allowed list ({e}); nothing was scored"}, indent=1))
+    except BadSession as e:
+        print(json.dumps({"instrument": "FAILURE", "note": f"{e}; nothing was scored"}, indent=1))
         return 2
     finally:
         cleanup()
