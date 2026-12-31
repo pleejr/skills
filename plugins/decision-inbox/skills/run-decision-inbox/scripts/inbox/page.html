@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Decision Inbox</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f7f9;--panel:#fff;--text:#1b1f24;--dim:#5b6470;--line:#d5dbe3;--accent:#1f5fbf;--on-accent:#fff;--pick:#e6effc;--warn:#9a4600;--bad:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#15181c;--panel:#1d2127;--text:#e6e9ed;--dim:#9aa4b0;--line:#343b44;--accent:#7fb0ff;--on-accent:#10243f;--pick:#23324a;--warn:#ffb070;--bad:#ff9b93}}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:grid;grid-template:auto minmax(0,1fr)/minmax(240px,320px) minmax(0,1fr);background:var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif}
+header{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;padding:12px 20px;background:var(--panel);border-bottom:1px solid var(--line)}
+h1{font-size:17px;margin:0}
+#status{color:var(--dim)}#status.bad{color:var(--bad)}
+nav{overflow:auto;border-right:1px solid var(--line)}
+nav h2{font-size:13px;font-weight:600;color:var(--dim);margin:0;padding:14px 20px 4px}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.row{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 20px}
+.row[aria-current=true]{background:var(--pick)}
+.row b{margin-right:8px}
+.row .ask{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.dim{color:var(--dim);font-size:13px}.warn{color:var(--warn);font-size:13px}
+main{overflow:auto;padding:24px 28px}
+.card{max-width:760px}
+.card>h2{font-size:20px;line-height:1.35;margin:4px 0 14px;text-wrap:pretty}
+.said{margin-bottom:18px}.said p,.said ul,.said ol{margin:0 0 10px}.said ul,.said ol{padding-left:22px}
+.said h3{font-size:15px;margin:14px 0 6px}
+pre{overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 12px;font-size:13px}
+code{font-size:13px;overflow-wrap:anywhere}a{color:var(--accent)}
+.opt{display:block;width:100%;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin:0 0 8px}
+.opt span{display:block;color:var(--dim)}
+.opt[aria-pressed=true]{border-color:var(--accent);background:var(--pick)}
+label{display:block;margin:14px 0 4px}
+textarea{display:block;width:100%;min-height:72px;font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;resize:vertical}
+.foot{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+.send{background:var(--accent);color:var(--on-accent);border:0;border-radius:8px;padding:9px 18px;font-weight:600}
+.send:disabled{opacity:.45;cursor:default}
+.plain{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 14px}
+.empty{color:var(--dim);padding:20px}
+@media(max-width:700px){body{grid-template:auto minmax(90px,32vh) minmax(0,1fr)/minmax(0,1fr)}nav{border-right:0;border-bottom:1px solid var(--line)}main{padding:18px 16px}}
+</style>
+<header><h1>Decision Inbox</h1><span id="status" role="status">Loading</span></header>
+<nav aria-label="Sessions waiting on you"></nav>
+<main></main>
+<script>
+const GROUPS = {decision: 'Decisions', blocked: 'Permission prompts', action: 'Steps for you', idle: 'Finished or idle'}
+const $ = s => document.querySelector(s)
+let cards = [], current = null, drafts = {}, drawn = '', busy = false, notice = ''
+
+const el = (tag, props = {}, ...kids) => {
+  const node = Object.assign(document.createElement(tag), props)
+  node.append(...kids.filter(k => k != null && k !== ''))
+  return node
+}
+const key = c => c.session + ' ' + c.message
+const find = () => cards.find(c => key(c) === current)
+
+// Session text is untrusted, so it only ever becomes text nodes and http(s) links.
+function inline(text) {
+  const out = [], pattern = /`([^`]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g
+  let at = 0
+  for (const m of text.matchAll(pattern)) {
+    out.push(text.slice(at, m.index))
+    if (m[1]) out.push(el('code', {}, m[1]))
+    else if (m[2]) out.push(el('b', {}, ...inline(m[2])))
+    else out.push(el('a', {href: m[4], target: '_blank', rel: 'noopener noreferrer'}, ...inline(m[3])))
+    at = m.index + m[0].length
+  }
+  return [...out, text.slice(at)]
+}
+function prose(text) {
+  const box = el('div', {className: 'said'})
+  let list = null, para = [], pre = null
+  const flush = () => { if (para.length) box.append(el('p', {}, ...inline(para.join(' ')))); para = [] }
+  for (const line of text.split('\n')) {
+    const fence = /^\s*(```|~~~)/.test(line), table = /^\s*\|/.test(line)
+    if (pre?.fence) { if (fence) pre = null; else pre.node.append(line + '\n'); continue }
+    if (fence || table) {
+      flush(); list = null
+      if (fence || !pre) { pre = {node: el('pre'), fence}; box.append(pre.node) }
+      if (table) pre.node.append(line + '\n')
+      continue
+    }
+    pre = null
+    const item = line.match(/^\s*([-*]|\d+[.)])\s+(.*)/), head = line.match(/^#{1,6}\s+(.*)/)
+    if (item) {
+      flush()
+      const tag = /\d/.test(item[1]) ? 'ol' : 'ul'
+      if (list?.localName !== tag) box.append(list = el(tag))
+      list.append(el('li', {}, ...inline(item[2])))
+    } else if (head) { flush(); list = null; box.append(el('h3', {}, ...inline(head[1]))) }
+    else if (!line.trim()) { flush(); list = null }
+    else if (!/^\s*---+\s*$/.test(line)) para.push(line.trim())
+  }
+  flush()
+  return box
+}
+const since = at => {
+  const minutes = Math.max(0, Math.round((Date.now() - new Date(at)) / 60000))
+  return !at ? '' : minutes < 1 ? 'just now' : minutes < 60 ? `${minutes} min ago`
+    : minutes < 1440 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} d ago`
+}
+const headline = c => c.question || c.context.split('\n').find(l => l.trim())?.replace(/[*`#]/g, '') || c.topic
+
+function drawList() {
+  const nav = $('nav'), focused = document.activeElement?.dataset?.key
+  nav.replaceChildren()
+  for (const [kind, title] of Object.entries(GROUPS)) {
+    const group = cards.filter(c => c.kind === kind)
+    if (group.length) nav.append(el('h2', {}, `${title} (${group.length})`))
+    for (const c of group) {
+      const row = el('button', {className: 'row', onclick: () => open(c)},
+        el('b', {}, c.label), c.hardStop ? el('span', {className: 'warn'}, 'Hard stop') : null,
+        el('span', {className: 'ask'}, ...inline(headline(c))),
+        el('span', {className: 'dim'}, [c.topic, since(c.at)].filter(Boolean).join(', ')))
+      row.dataset.key = key(c)
+      row.setAttribute('aria-current', key(c) === current)
+      nav.append(row)
+      if (focused === key(c)) row.focus()
+    }
+  }
+  if (!cards.length) nav.append(el('p', {className: 'empty'}, 'No session is waiting on you.'))
+}
+function drawCard() {
+  const c = find(), main = $('main'), id = c ? key(c) + c.kind : ''
+  if (id === drawn) return  // Leave a half-written answer alone.
+  drawn = id
+  main.replaceChildren()
+  main.scrollTop = 0
+  if (!c) return
+  const draft = drafts[current] ??= {pick: null, text: ''}
+  const focus = el('button', {className: 'plain', onclick: () => post('focus', {session: c.session})}, 'Show its terminal')
+  const card = el('article', {className: 'card'},
+    el('div', {className: 'dim'}, [c.label, c.topic, since(c.at)].filter(Boolean).join(', ')),
+    c.question ? el('h2', {}, ...inline(c.question)) : null, c.context ? prose(c.context) : null)
+  main.append(card)
+  if (c.kind === 'blocked') {
+    card.append(el('p', {}, 'Permission prompts can only be answered in the terminal.'), focus)
+    return
+  }
+  const choices = [...c.options, ...c.standing], buttons = []
+  const send = el('button', {className: 'send', onclick: submit}, 'Send to session')
+  const refresh = () => {
+    buttons.forEach((b, i) => b.setAttribute('aria-pressed', draft.pick === i))
+    send.disabled = busy || (draft.pick === null && !draft.text.trim())
+  }
+  choices.forEach((o, i) => {
+    const b = el('button', {className: 'opt', onclick: () => { draft.pick = draft.pick === i ? null : i; refresh() }},
+      el('b', {}, `${i + 1}. `, ...inline(o.title)), o.detail ? el('span', {}, ...inline(o.detail)) : null)
+    buttons.push(b)
+    card.append(b)
+  })
+  const box = el('textarea', {id: 'words', value: draft.text, maxLength: 3500,
+    oninput: e => { draft.text = e.target.value; refresh() }})
+  card.append(el('label', {htmlFor: 'words'}, choices.length ? 'Add a note, or answer in your own words' : 'Reply'),
+    box, el('div', {className: 'foot'}, send, focus))
+  refresh()
+}
+function draw() { drawList(); drawCard() }
+function open(c) { current = key(c); notice = ''; draw(); status() }
+
+function status(problem) {
+  const line = $('#status'), n = cards.filter(c => c.kind !== 'idle').length
+  line.className = problem ? 'bad' : ''
+  const text = problem || notice || `${n} waiting on you`
+  if (line.textContent !== text) line.textContent = text
+  document.title = n ? `(${n}) Decision Inbox` : 'Decision Inbox'
+}
+async function post(part, body) {
+  try {
+    const reply = await fetch(part, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
+    const data = await reply.json()
+    if (reply.ok) return data
+    status(data.error)
+  } catch { status('The inbox is not running, so nothing was sent.') }
+}
+async function submit() {
+  const c = find(), draft = drafts[current]
+  if (busy || !c || !draft) return
+  const choices = [...c.options, ...c.standing], pick = draft.pick === null ? '' : `${draft.pick < c.options.length ? `Option ${draft.pick + 1}, ` : ''}${choices[draft.pick].title}`
+  const text = [pick, draft.text.trim()].filter(Boolean).join('\n')
+  if (!text) return
+  busy = true
+  $('.send').disabled = true
+  const done = await post('answer', {session: c.session, message: c.message, text})
+  busy = false
+  if (done) {
+    notice = done.arrived ? `Answer reached ${c.label}` : `Sent to ${c.label}, but not confirmed. Check its terminal.`
+    delete drafts[current]
+    cards = cards.filter(x => x !== c)
+    current = cards[0] ? key(cards[0]) : null
+    draw(); status()
+  } else if ($('.send')) $('.send').disabled = false
+}
+async function poll() {
+  try {
+    const reply = await fetch('cards'), data = await reply.json()
+    if (!reply.ok) throw new Error(data.error)
+    if (!busy) {
+      cards = data.cards
+      if (!find()) current = cards[0] ? key(cards[0]) : null
+      draw()
+      status()
+    }
+  } catch (error) { status(error instanceof TypeError ? 'The inbox is not running. Start it again to reconnect.' : error.message) }
+  setTimeout(poll, 3000)
+}
+document.addEventListener('keydown', e => {
+  if (e.metaKey && e.key === 'Enter' || e.ctrlKey && e.key === 'Enter') return submit()
+  if (e.target.localName === 'textarea' || e.metaKey || e.ctrlKey || e.altKey) return
+  if (/^[1-9]$/.test(e.key)) document.querySelectorAll('.opt')[e.key - 1]?.click()
+  const step = {j: 1, k: -1}[e.key], next = step && cards[cards.indexOf(find()) + step]
+  if (next) open(next)
+})
+poll()
+</script>
+</html>

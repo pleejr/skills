@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""A local inbox of the agent sessions that are waiting on you.
+
+  decision-inbox start    start it in the background, or find the running one, and print its link
+  decision-inbox stop     stop it
+  decision-inbox list     print the current cards as JSON, without a server
+"""
+import argparse
+import json
+import os
+import secrets
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from inbox.agents import READERS  # noqa: E402
+from inbox.board import Board  # noqa: E402
+from inbox.hosts import HOSTS  # noqa: E402
+from inbox.model import HostError  # noqa: E402
+from inbox.server import bind  # noqa: E402
+
+
+def state_dir():
+    # One inbox per config folder, so two boundaries on one machine never share a log.
+    base = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "decision-inbox"
+    folder = Path(os.environ.get("DECISION_INBOX_DIR") or base)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return folder
+
+
+def read_state(folder):
+    try:
+        state = json.loads((folder / "server.json").read_text())
+        return state if isinstance(state["port"], int) and isinstance(state["token"], str) else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def write_state(folder, state):
+    fresh = folder / "server.json.new"
+    fresh.write_text(json.dumps(state))
+    os.replace(fresh, folder / "server.json")
+
+
+def call(state, part, data=None):
+    origin = f"http://127.0.0.1:{state['port']}"
+    request = urllib.request.Request(f"{origin}/{state['token']}/{part}", data,
+                                     {"Origin": origin, "Content-Type": "application/json"})
+    # No proxy: it could not reach this computer's own address.
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=2) as reply:
+        return reply.read()
+
+
+def is_running(state):
+    try:
+        return bool(state) and call(state, "ping") == b"decision-inbox"
+    except (OSError, ValueError):
+        return False
+
+
+def make_board(folder, host):
+    return Board(HOSTS[host](), {name: reader() for name, reader in READERS.items()}, folder / "answers.jsonl")
+
+
+def start(folder, host):
+    state = read_state(folder)
+    running = is_running(state)
+    if not running:
+        write_state(folder, {"port": state.get("port", 0), "token": state.get("token") or secrets.token_hex(16)})
+        with (folder / "server.log").open("w") as log:
+            child = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "serve", "--host", host],
+                                     stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+        deadline = time.monotonic() + 10
+        while not is_running(read_state(folder)):
+            if child.poll() is not None or time.monotonic() > deadline:
+                sys.exit(f"The inbox did not start. See {folder / 'server.log'}")
+            time.sleep(0.1)
+        state = read_state(folder)
+    print(f"http://127.0.0.1:{state['port']}/{state['token']}/")
+    print("Already running." if running else "Started.")
+
+
+def serve(folder, host):
+    state = read_state(folder) or {"port": 0, "token": secrets.token_hex(16)}
+    server = bind(make_board(folder, host), state["token"], state["port"])
+    write_state(folder, {**state, "port": server.server_address[1]})
+    server.serve_forever()
+
+
+def stop(folder, host):
+    state = read_state(folder)
+    if not is_running(state):
+        return print("Not running.")
+    call(state, "stop", b"{}")
+    print("Stopped.")
+
+
+def list_cards(folder, host):
+    print(json.dumps(make_board(folder, host).cards(), indent=2, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    actions = {"start": start, "stop": stop, "list": list_cards, "serve": serve}
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("action", choices=actions)
+    parser.add_argument("--host", choices=HOSTS, default="herdr", help="where the sessions run")
+    args = parser.parse_args()
+    os.umask(0o077)
+    try:
+        actions[args.action](state_dir(), args.host)
+    except KeyboardInterrupt:
+        pass
+    except HostError as error:
+        sys.exit(str(error))

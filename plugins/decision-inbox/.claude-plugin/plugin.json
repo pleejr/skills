@@ -1,0 +1,9 @@
+{
+  "name": "decision-inbox",
+  "description": "A local web inbox that lists the agent sessions waiting on you and sends your answer straight to the one that asked.",
+  "author": {
+    "name": "pleejr",
+    "email": "preston@pleejr.com"
+  },
+  "homepage": "https://github.com/pleejr/skills"
+}

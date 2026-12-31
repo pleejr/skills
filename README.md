@@ -52,6 +52,12 @@ Skills live under `plugins/<plugin>/skills/<name>/SKILL.md`, one plugin per fami
 | [`name`](plugins/herdr/skills/name/SKILL.md) | Name the current Herdr space on request — a one or two word label and a short topic line, written from the conversation, with the original label kept for restoring. |
 | [`peer-sessions`](plugins/herdr/skills/peer-sessions/SKILL.md) | Start a fleet of named interactive Claude Code sessions in herdr, check that each one can be reached, brief them by message, save their work before anything closes, and hand the user a teardown. |
 
+### decision-inbox
+
+| Skill | What it does |
+|-------|--------------|
+| [`run-decision-inbox`](plugins/decision-inbox/skills/run-decision-inbox/SKILL.md) | Open a local web inbox of the agent sessions waiting on the user, in Claude desktop's Browser pane or any browser, that sends each answer straight to the session that asked. |
+
 ### machine-config
 
 | Skill | What it does |
@@ -79,6 +85,7 @@ Skills live under `plugins/<plugin>/skills/<name>/SKILL.md`, one plugin per fami
 | `craft` | reasoning and verification skills; the shared output styles, as `craft:<style name>` | — |
 | `infra` | Terraform, access and credential skills | — |
 | `herdr` | name, peer-sessions | — |
+| `decision-inbox` | run-decision-inbox: a local page that lists the sessions waiting on you and sends each answer to the one that asked | — |
 | `machine-config` | snapshot, restore | SessionStart, SessionEnd |
 | `plugin-updates` | plugin-updates: reports every installed plugin behind its latest release, from any marketplace, and offers the update | SessionStart |
 | `statusline` | statusline: the bar under the prompt — model, directory, context bands, 5h/7d usage, a work spinner and the idle timer | SessionStart, Stop, UserPromptSubmit, SessionEnd |
