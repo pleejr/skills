@@ -5,7 +5,7 @@
 
 First every address with an action, or moved to a new address. Then, for each update, every
 attribute that moves. Then the names of the root outputs that change, the actions that will
-run, and what is left for a later plan.
+run, and what is left for a later plan. Drift found outside the plan is not shown.
 A replacement is listed with the attributes that force it, where the plan names them.
 A string that holds a JSON document (a policy, an ACL, a dashboard) is compared by
 structure, because providers rewrite its text and a text diff is mostly reformatting.
@@ -20,6 +20,8 @@ import re
 import sys
 
 ABSENT = "<absent>"
+ELEMENT = "<element>"
+FILLED = "<filled: see the lines for what it holds>"
 
 
 def flat(value, path=()):
@@ -37,7 +39,7 @@ def flat(value, path=()):
 def text(path):
     """A path as Terraform writes it, with a key in quotes where a plain name would mislead."""
     return "".join(f"[{step}]" if isinstance(step, int)
-                   else f".{step}" if re.fullmatch(r"[\w-]+", step) else f"[{json.dumps(step)}]"
+                   else f".{step}" if step == ELEMENT or re.fullmatch(r"[\w-]+", step) else f"[{json.dumps(step)}]"
                    for step in path) or "(the whole value)"
 
 
@@ -51,9 +53,16 @@ def document(value):
     if not isinstance(value, str) or value.lstrip()[:1] not in ("{", "["):
         return None
     try:
-        return json.loads(value)
+        return json.loads(value, object_pairs_hook=once)
     except ValueError:
         return None
+
+
+def once(pairs):
+    """An object from its pairs. One key given twice would hide the first value, so refuse it."""
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError("a key is given twice")
+    return dict(pairs)
 
 
 def text_document(value):
@@ -106,9 +115,14 @@ def named(path, change):
         below = marks_below(marks, step)
         by_value = any(isinstance(mark, list) and found is True for mark, found in zip(marks, below))
         shown = isinstance(step, (str, int)) and True not in marks and not by_value
-        steps.append(str(step) if shown else "<element>")
+        steps.append(step if shown else ELEMENT)
         marks = below
-    return ".".join(steps)
+    return text(steps).lstrip(".")
+
+
+def holds(side, path):
+    """True when a side has something below path. Only leaves have a value of their own."""
+    return any(p[:len(path)] == path and p != path for p in side)
 
 
 def show_update(change):
@@ -124,7 +138,7 @@ def show_update(change):
             printed.add(line)
 
     for path in sorted(set(before) | set(after) | set(late), key=text):
-        old, new = before.get(path, ABSENT), after.get(path, ABSENT)
+        old, new = (side.get(path, FILLED if holds(side, path) else ABSENT) for side in (before, after))
         unknown, over = mark_over(path, late), mark_over(path, secret)
         if unknown is None and type(old) is type(new) and old == new:
             continue
@@ -133,8 +147,7 @@ def show_update(change):
             say(f"{text(over)}: <sensitive: {'changed' if unknown is None else 'unknown until apply'}>")
         elif unknown is not None:
             say(f"{text(unknown)}: <unknown until apply>")
-        elif (old in ({}, []) and any(p[:len(path)] == path and p != path for p in after)
-              or new in ({}, []) and any(p[:len(path)] == path and p != path for p in before)):
+        elif old in ({}, []) and new == FILLED or new in ({}, []) and old == FILLED:
             continue  # it was empty on one side; the lines for what it holds say the rest
         elif (doc_old := document(old)) is not None and (doc_new := document(new)) is not None:
             found = list(walk((), doc_old, doc_new))
@@ -149,10 +162,11 @@ def show_update(change):
 
 
 def rows(plan, field, inner=None):
-    """The entries of an optional list in the plan, each as its address and its reason."""
+    """The entries of an optional list in the plan, each as its address, its actions, and its reason."""
     for entry in plan.get(field) or []:
         item = entry.get(inner) or {} if inner else entry
-        yield item.get("address", "<no address>"), entry.get("reason", "")
+        actions = "+".join((item.get("change") or {}).get("actions") or [])
+        yield item.get("address", "<no address>"), actions, entry.get("reason", "")
 
 
 def main():
@@ -216,14 +230,14 @@ def main():
     invoked = list(rows(plan, "action_invocations"))
     if invoked:
         print("\nactions that will run")
-    for address, _ in invoked:
+    for address, _, _ in invoked:
         print(f"  {address}")
     waiting = list(rows(plan, "deferred_changes", "resource_change")) \
         + list(rows(plan, "deferred_action_invocations", "action_invocation"))
     if waiting:
         print("\nleft for a later plan")
-    for address, reason in waiting:
-        print(f"  {address}  {reason}")
+    for address, actions, reason in waiting:
+        print("  " + "  ".join(part for part in (actions, address, reason) if part))
     if plan.get("complete") is False:
         print("\nthis plan is not complete: another plan and apply must follow")
     return 0

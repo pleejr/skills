@@ -51,7 +51,8 @@ It lists each address with an action, then each attribute that moves in an updat
 
 - **An output is shown by name only.** The name is enough for one that was predicted. **One that was not is unexplained.** Look for its value in the full plan.
 - **`actions that will run`** and **`left for a later plan`** count as addresses. Predict them, or explain them.
-- **`this plan is not complete`** means that another plan and apply must follow. Read that one as well.
+- **`this plan is not complete`** means that another plan and apply must follow. Read that one as well. OpenTofu does not record this, so there check the plan command for `-target` or `-exclude`.
+- **Drift is not shown.** For something changed outside Terraform, read `resource_drift` in the JSON.
 - **`<unknown until apply>`**, or `<sensitive: unknown until apply>`, means unverified. Never report it as no change.
 - **`<sensitive: changed>`** names the marked attribute and not the keys inside it. It counts as read on an attribute that was predicted. On any other, it is unexplained.
 - **`no attribute value moved`** under an update: as a rule, only the mark for sensitive moved.

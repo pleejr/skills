@@ -16,7 +16,8 @@ wider = json.loads(json.dumps(policy)); wider["Statement"][0]["Effect"] = "Deny"
 plan = {"format_version": "1.2", "planned_values": {},
   "output_changes": {"url": {"actions": ["update"], "before": "hunter2m", "after": "hunter2n"}, "same": {"actions": ["no-op"]}},
   "action_invocations": [{"address": "action.x.restart"}], "complete": False,
-  "deferred_changes": [{"reason": "provider_config_unknown", "resource_change": {"address": "a.later"}}],
+  "deferred_changes": [{"reason": "provider_config_unknown", "resource_change": {"address": "a.later", "change": {"actions": ["delete"]}}}],
+  "deferred_action_invocations": [{"reason": "instance_count_unknown", "action_invocation": {"address": "action.x.later"}}],
   "resource_changes": [
   rc("a.same", ["no-op"], before={}, after={}),
   rc("a.imported", ["no-op"], before={}, after={}, importing={"id": "x"}),
@@ -33,7 +34,11 @@ plan = {"format_version": "1.2", "planned_values": {},
   rc("a.two_states", ["update"], before={"q": {"hunter2r": 1, "hunter2s": 1, "hunter2t": 1}}, after={"q": {"hunter2r": 2, "hunter2s": 2}}, after_unknown={"q": {"hunter2t": True}},
      before_sensitive={"q": {"hunter2r": True}}, after_sensitive={"q": True}),
   rc("a.unknown_map", ["update"], before={"u": {"k1": 1, "k2": 2}}, after={}, after_unknown={"u": True}),
-  rc("a.filled", ["update"], before={"e": {}, "f": {}}, after={"e": {"z": 1}, "f": []}),
+  rc("a.filled", ["update"], before={"e": {}, "f": {}, "h": {"z": 1}}, after={"e": {"z": 1}, "f": [], "h": {}}),
+  rc("a.tagged", ["update"], before={"tags": None, "gone_tags": {"a": 1}}, after={"tags": {"Name": "x"}, "gone_tags": None}),
+  rc("a.dots", ["delete", "create"], before={}, after={}, replace_paths=[["tags", "a.b"]]),
+  rc("a.longer_policy", ["update"], before={"grown": json.dumps({"s": [1]}), "kind": json.dumps({"s": 1})}, after={"grown": json.dumps({"s": [1, 2]}), "kind": json.dumps({"s": True})}),
+  rc("a.twice", ["update"], before={"twice": '{"a":1,"a":2}', "script": "one\ntwo"}, after={"twice": '{"a":2}', "script": "one\nthree"}),
   rc("a.late_secret", ["update"], before={"pw": "hunter2l"}, after={}, after_unknown={"pw": True}, before_sensitive={"pw": True}),
   rc("a.new_policy", ["update"], before={"doc": None}, after={"doc": "{}"}),
   rc("a.retyped", ["update"], before={"flag": 1}, after={"flag": True}),
@@ -56,14 +61,14 @@ json.dump(plan, open(os.path.join(sys.argv[1], "plan.json"), "w"))
 json.dump({**plan, "errored": True}, open(os.path.join(sys.argv[1], "errored.json"), "w"))
 json.dump({**plan, "resource_changes": [{"address": "a.broken"}]}, open(os.path.join(sys.argv[1], "broken.json"), "w"))
 json.dump({**plan, "resource_changes": [rc("a.n", ["update"], replace_paths=5)]}, open(os.path.join(sys.argv[1], "number.json"), "w"))
-json.dump({**plan, "resource_changes": None, "output_changes": None, "action_invocations": None}, open(os.path.join(sys.argv[1], "none.json"), "w"))
+json.dump({**plan, "resource_changes": None, "output_changes": None, "action_invocations": None, "complete": None}, open(os.path.join(sys.argv[1], "none.json"), "w"))
 json.dump({**plan, "output_changes": {"url": {}}}, open(os.path.join(sys.argv[1], "output.json"), "w"))
 json.dump({"values": {}}, open(os.path.join(sys.argv[1], "state.json"), "w"))
 PY
 
 out="$(python3 "$here/read-plan.py" "$work/plan.json")"; code=$?
 [ "$code" = 0 ] && echo "ok   exit 0" || { echo "FAIL exit $code"; fail=1; }
-has   "counts the addresses"            "25 address(es) with an action"
+has   "counts the addresses"            "29 address(es) with an action"
 hasnt "leaves out a no-op"              "a.same"
 has   "keeps an import"                 "a.imported (import)"
 has   "shows a replacement"             "delete+create  a.replaced"
@@ -71,10 +76,10 @@ has   "says what forces a replacement"  "replaced because of: n"
 has   "hides an element in a path"       "replaced because of: s.<element>"
 has   "and one that is a marked value"   "replaced because of: set.<element>"
 has   "and one in a list that holds a mark" "replaced because of: list.<element>"
-has   "but names a plain index"         "replaced because of: list.0"
-hasnt "and not a number that is a value" "list.-5"
+has   "but names a plain index"         "replaced because of: list[0]"
+hasnt "and not a number that is a value" "list[-5]"
 has   "reads the marks after as well"    "replaced because of: new.<element>"
-has   "names an index one side lacks"    "replaced because of: d.1.size"
+has   "names an index one side lacks"    "replaced because of: d[1].size"
 has   "tells a deposed object apart"     "a.deposed (deposed abc123, not the live object)"
 has   "keeps a dotted sibling of a mark" '.l["app.io/name"]: "one" -> "two"'
 has   "and one that only starts like it" '.l.apple: "red" -> "green"'
@@ -84,10 +89,20 @@ count "one line for an unknown map"      1 ".u: <unknown until apply>"
 hasnt "and none for its keys"            ".u.k1"
 has   "shows what an empty map gained"   '.e.z: "<absent>" -> 1'
 hasnt "without calling the map absent"   ".e: "
+hasnt "nor one that was emptied"         ".h: "
+has   "and what that one lost"           '.h.z: 1 -> "<absent>"'
+has   "calls a new map filled"           '.tags: null -> "<filled: '
+has   "and an old one too"               '.gone_tags: "<filled: see the lines for what it holds>" -> null'
+has   "quotes a dotted key in a path"    'replaced because of: tags["a.b"]'
+has   "sees a longer list in a document" ".grown: 1 structural difference(s)"
+has   "and a change of type in one"      ".kind: 1 structural difference(s)"
+has   "does not parse a key given twice" '"{\"a\":2}"  (text, not JSON'
+has   "flags text of several lines"      '"one\ntwo" -> "one\nthree"  (text, not JSON'
 has   "but shows a map become a list"    ".f: {} -> []"
 has   "lists the actions"                "actions that will run"
 has   "lists the actions"                "action.x.restart"
-has   "lists what is deferred"           "a.later  provider_config_unknown"
+has   "lists what is deferred"           "delete  a.later  provider_config_unknown"
+has   "and deferred actions"             "action.x.later  instance_count_unknown"
 has   "says when the plan is partial"    "this plan is not complete"
 has   "shows a move"                    "no-op  a.moved (moved from a.old)"
 has   "hides the keys of a marked map"  ".m: <sensitive: changed>"
@@ -115,6 +130,6 @@ python3 "$here/read-plan.py" "$work/state.json" >/dev/null 2>&1; [ $? = 2 ] && e
 python3 "$here/read-plan.py" "$work/broken.json" >/dev/null 2>&1; [ $? = 2 ] && echo "ok   a broken entry exits 2" || { echo "FAIL broken"; fail=1; }
 python3 "$here/read-plan.py" "$work/number.json" >/dev/null 2>&1; [ $? = 2 ] && echo "ok   a malformed path list exits 2" || { echo "FAIL number"; fail=1; }
 python3 "$here/read-plan.py" "$work/output.json" >/dev/null 2>&1; [ $? = 2 ] && echo "ok   a broken output exits 2" || { echo "FAIL output"; fail=1; }
-python3 "$here/read-plan.py" "$work/none.json" >/dev/null 2>&1; [ $? = 0 ] && echo "ok   a plan with no changes exits 0" || { echo "FAIL none"; fail=1; }
+json="$(python3 "$here/read-plan.py" "$work/none.json" 2>/dev/null)" && [[ $json != *"not complete"* ]] && echo "ok   a plan with no changes exits 0" || { echo "FAIL none"; fail=1; }
 [[ $out != *'.doc: null -> "{}"  (text'* ]] && echo "ok   and gives JSON no note" || { echo "FAIL note on JSON"; fail=1; }
 exit "$fail"
