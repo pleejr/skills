@@ -26,7 +26,7 @@ git -C <config repo> log --oneline @{u}..           # must print nothing, withou
 ```
 
 - **A 0 is not enough.** It compares files on this disk and says nothing about commits. The machine is safe only when all three are clean.
-- **An error from the last one leaves the push unproven:** the branch has no upstream, and perhaps no remote. With a remote, run `git -C <config repo> push -u origin HEAD:<its default branch>` and check again. Another branch would leave a new machine with an old snapshot.
+- **An error from the last one leaves the push unproven:** the branch has no upstream, and perhaps no remote. With a remote, check that the branch checked out holds only what should be published. Then run `git -C <config repo> push -u origin HEAD:<its default branch>` and check again. Another branch would leave a new machine with an old snapshot.
 - **A line that starts with `!!`** is a file that `.gitignore` keeps out, so it is not saved. One that ends in `.bak.<date>` is a backup these scripts made, and does not count against the machine. Keep it.
 - **No config repo:** say plainly that nothing is saved, and offer section 2.
 - **The session-start note reports drift:** check again before acting on it. It is written once at the start, and another session may have saved since.
@@ -80,9 +80,9 @@ MC_SKILLS_REPO=<skills clone> "$S/apply.sh" --promote <name> --to skills|config 
 ```
 
 - **Edit a style, then promote it.** Autosave alone keeps the edit on this machine, and shared updates to that style then stop arriving here.
-- **Always name the skills clone, as above.** A plugin install does not find it by itself, and then every style, even one that is already in the skills store, goes to the config repo, which never crosses the boundary. Read the `written to` line before committing.
+- **Always name the skills clone, as above.** A plugin install does not find it by itself, and then every style, even one that is already in the skills store, goes to the config repo, which never crosses the boundary. Read the `written to` line. If it names the wrong store, do not commit, and undo the promote as below.
 - **Before a promote, copy the style to a folder outside `output-styles/`.** Then `diff` it with the shared copy, if there is one, and look at `git status` in that store: `--promote` replaces the shared copy without a backup. If the shared copy has work that the local one lacks, merge the two first.
-- **To undo a promote,** put the store's file back, or delete it if it was new, **and** remove the style's line from `.machine-config-shared-styles` in the config directory, before the session ends. With the line left in, the edited style counts as installed by the script, and the next session start replaces or deletes it.
+- **To undo a promote,** put the store's file back, or delete it if it was new, **and** remove the style's line from `.machine-config-shared-styles` in the config directory. **Do both at once, before `/clear` or any new session:** with the line left in, the edited style counts as installed by the script, and the next start replaces or deletes it. If that has happened, put your copy back after removing the line.
 - A name that already sits in one store stays there, and a new name goes to the **skills** store. **Use `--to` only for a new name:** with an old one it puts the name in both stores, and `apply.sh` then refuses it.
 - **Read a style before it goes to the skills store.** The guards catch home paths and credentials. They cannot see an employer's name, a ticket key, or a colleague's name.
 - `--promote` does not commit. It prints the commands that do.

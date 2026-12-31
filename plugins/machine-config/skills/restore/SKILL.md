@@ -39,7 +39,7 @@ S="${CLAUDE_SKILL_DIR}/../snapshot/scripts"
 What the restore does along the way:
 
 - **It keeps a dated backup** of each file it overwrites, and never deletes one it does not know.
-- **It warns about most paths in `settings.json` that name another home directory,** though not in `--dry-run`, and not for a path inside a longer command. `verify.sh` does not find them all either. Look for them yourself, and fix each line that names another home, or the hooks point at nothing: `cd "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" && grep -rnE '/(Users|home)/' settings.json skill-config.env CLAUDE.md bin hooks`. A wrong `REPOS_DIR` in `skill-config.env` makes the next save record no repositories.
+- **It warns about most paths in `settings.json` that name another home directory,** though not in `--dry-run`, and not for a path inside a longer command. `verify.sh` does not find them all either. Look for them yourself, and fix each line that names another home, or the hooks point at nothing: `cd "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" && grep -rnE '/(Users|home)/' settings.json skill-config.env skill-sources skill-state CLAUDE.md bin hooks 2>/dev/null`. A wrong `REPOS_DIR` in `skill-config.env` makes the next save record no repositories.
 - **It points local marketplaces at their remotes,** with `autoUpdate` on. To do only that, run `"$S/remote-marketplaces.sh"`, with `--check` or `--dry-run` to look first. A `directory` marketplace runs whatever one checkout happens to hold. To keep one local, set `MC_KEEP_DIRECTORY_MARKETPLACES=1`. For development, use `claude --plugin-dir`.
 
 ## 2. Judge by behaviour, not by files
