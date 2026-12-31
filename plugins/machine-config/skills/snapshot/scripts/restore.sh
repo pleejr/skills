@@ -35,11 +35,22 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# init.sh makes machines/<host>/ holding only machine.env. That is a declaration and not a
+# snapshot; counting it as one restores nothing on a new machine and reports success.
+has_snapshot() { [ -f "$repo/machines/$1/settings.json" ] || [ -f "$repo/machines/$1/repos.txt" ]; }
+snapshots() {
+  local d
+  for d in "$repo"/machines/*/; do
+    d="$(basename "$d")"
+    if has_snapshot "$d"; then printf '%s\n' "$d"; fi
+  done
+}
+
 # No --from given and this hostname has no snapshot: that IS the disaster case, so infer
 # rather than demand a flag nobody remembers. Inference is only safe when unambiguous — with
 # several snapshots, picking one silently could restore the wrong machine's config.
-if [ "$explicit" -eq 0 ] && [ ! -d "$repo/machines/$src_host" ]; then
-  avail="$(find "$repo/machines" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2>/dev/null | sort)"
+if [ "$explicit" -eq 0 ] && ! has_snapshot "$src_host"; then
+  avail="$(snapshots)"
   n="$(printf '%s\n' "$avail" | grep -c .)"
   if [ "$n" -eq 1 ]; then
     src_host="$avail"
@@ -48,9 +59,9 @@ if [ "$explicit" -eq 0 ] && [ ! -d "$repo/machines/$src_host" ]; then
 fi
 
 src="$repo/machines/$src_host"
-if [ ! -d "$src" ]; then
+if ! has_snapshot "$src_host"; then
   echo "restore: no snapshot for '$src_host'. Available:" >&2
-  find "$repo/machines" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2>/dev/null | sort | sed 's/^/  /' >&2
+  snapshots | sed 's/^/  /' >&2
   echo "Pick one with --from <host>." >&2
   exit 1
 fi
