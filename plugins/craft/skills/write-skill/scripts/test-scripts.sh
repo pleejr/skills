@@ -23,20 +23,26 @@ cat "$CLAUDE_CONFIG_DIR"/skills/*/SKILL.md > "$SNAP"
   { sleep 3; touch "$SNAP.child"; } &
   sleep 3; touch "$SNAP.survived"; exit; }
 echo "$@" > "$SNAP.args"
-printf '{"type":"system","subtype":"init","tools":[%s]}\n' "${TOOLS:-\"Read\",\"Skill\"}"
+[ -n "${LOOK:-}" ] && { ls .. > "$SNAP.beside"; rm -rf "$TMPDIR"/trigger-eval-*/backup; }
+[ -n "${ORPHAN:-}" ] && { sleep 6 & }
+[ -n "${NOINIT:-}" ] || printf '{"type":"system","subtype":"init","tools":[%s]}\n' "${TOOLS:-\"Read\",\"Skill\"}"
 [ -n "${TOOLS:-}" ] && { sleep 1; touch "$SNAP.acted"; }
+[ -n "${HANGLATE:-}" ] && [ "$2" != q0 ] && { sleep 2; touch "$SNAP.late"; }
+case "$*" in *LIMIT*) echo '{"type":"result","subtype":"success","is_error":true}'; exit;; esac
 printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"%s"}}]}}\n' "$ROUTED"
 [ -n "${LINGER:-}" ] && { sleep 1; touch "$SNAP.acted"; }
 [ -n "${EMPTY:-}" ] && cat <<'J'
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"b1","name":"Bash","input":{}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b1","content":""}]}}
 J
+[ -n "${ORPHAN:-}" ] && exit
 echo '{"type":"result"}'
 S
 chmod +x "$T/bin/claude"
 ev() { env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED="$ROUTED" HANG="${HANG:-}" TOOLS="${TOOLS:-}" LINGER="${LINGER:-}" \
        python3 "$HERE/trigger_eval.py" --skill demo-skill --eval-set "$T/set.json" --runs 1 "$@"; }
 
+export LOOK="" ORPHAN="" NOINIT="" TRIGGER_EVAL_TEST_GAP=""
 echo "trigger_eval.py"
 ROUTED=demo-skill; out="$(ev)"
 case "$out" in *'"passed": 1'*) ok "an installed skill is scored";; *) bad "installed run: $out";; esac
@@ -67,6 +73,24 @@ cmp -s "$SKILL" "$T/original" && ok "a killed run restores the installed skill" 
 sleep 3.5; [ ! -e "$SNAP.survived" ] && ok "and stops its sessions" || bad "a session outlived the killed run"
 [ ! -e "$SNAP.child" ] && ok "with what they started" || bad "a session's child outlived the killed run"
 [ ! -e "$SNAP.command" ] && ok "and the commands they run in a group of their own" || bad "a session's command outlived the killed run"
+# Kill a run while many sessions start. The gap makes a session that is not yet recorded likely.
+python3 -c 'import json; print(json.dumps([{"query": f"q{i}", "should_trigger": True} for i in range(40)]))' > "$T/many.json"
+for try in 1 2 3; do for gap in 0 0.1; do for at in 0.3 1; do
+  rm -f "$SNAP" "$SNAP".*; ( exec env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED=demo-skill HANGLATE=1 TRIGGER_EVAL_TEST_GAP=$gap \
+    python3 "$HERE/trigger_eval.py" --skill demo-skill --eval-set "$T/many.json" --runs 2 --workers 8 --description MANY ) >/dev/null 2>&1 & pid=$!
+  for _ in $(seq 50); do [ -s "$SNAP" ] && break; sleep 0.05; done; sleep "$at"; kill -TERM "$pid"; wait "$pid" 2>/dev/null
+  sleep 2.5; [ -e "$SNAP.late" ] && echo "$gap/$at" >> "$T/survivors"; cmp -s "$SKILL" "$T/original" || echo "$gap/$at" >> "$T/lost"
+done; done; done
+[ ! -e "$T/survivors" ] && ok "a run killed while sessions start leaves none behind" || bad "sessions outlived the kill at gap/time: $(tr '\n' ' ' < "$T/survivors")"
+[ ! -e "$T/lost" ] && ok "and the skill is restored each time" || bad "skill lost at $(tr '\n' ' ' < "$T/lost")"
+python3 -c 'import fcntl,os,sys,time; fcntl.flock(os.open(sys.argv[1],os.O_RDONLY),fcntl.LOCK_EX); print("held",flush=True); time.sleep(30)' "$T/cfg/skills" > "$T/held" & pid=$!
+for _ in $(seq 50); do [ -s "$T/held" ] && break; sleep 0.1; done; rm -f "$SNAP"; out="$(ev --description SECOND 2>&1)"; kill "$pid"; wait "$pid" 2>/dev/null
+[ ! -e "$SNAP" ] && case "$out" in *"another run"*) true;; *) false;; esac && ok "a second run beside a running one is refused" || bad "two runs overlapped: $out"
+printf '[{"query":"q","should_trigger":true},{"query":"LIMIT","should_trigger":false}]' > "$T/limit.json"
+out="$(ev --eval-set "$T/limit.json")"
+case "$out" in *'"unscorable": 1'*) ok "a session that ends in an error is not a score";; *) bad "an error was scored: $out";; esac
+NOINIT=1; out="$(ev)"; NOINIT=""
+case "$out" in *'"instrument": "FAILURE"'*"did not list"*) ok "a session that does not list its tools stops the run";; *) bad "an unlisted session was scored: $out";; esac
 rm -f "$SNAP"; ev --as-name "" >/dev/null 2>&1
 [ ! -e "$SNAP" ] && ok "an empty candidate name is refused" || bad "an empty name scored the installed skill"
 rm -f "$SNAP"; ev --description "" >/dev/null 2>&1
@@ -85,11 +109,20 @@ TOOLS=""; out="$(mid)"
 case "$out" in *'"passed": 1'*) ok "a mid-task run is scored";; *) bad "mid-task run: $out";; esac
 grep -q -- "--strict-mcp-config" "$SNAP.args" && grep -qE -- "--tools Bash,Grep,Glob,Read,Skill,Edit,Write( |$)" "$SNAP.args" && ok "a mid-task session gets no connectors and a fixed list of tools" || bad "mid-task sessions are open: $(cat "$SNAP.args")"
 EMPTY=1; out="$(mid)"; EMPTY=""
-case "$out" in *'"routed-early"'*) ok "a skill called before an empty result counts as routed early";; *) bad "routed-early was not reported: $out";; esac
+case "$out" in *'"routed-early"'*'"empty_at": 1'*) ok "a skill called before an empty result counts as routed early";; *) bad "routed-early was not reported: $out";; esac
 rm -f "$SNAP"; HANG=1; ( exec env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED=x HANG=1 \
   python3 "$HERE/trigger_eval.py" --skill demo-skill --mid-task-set "$T/mid.json" --runs 1 ) >/dev/null 2>&1 & pid=$!
 for _ in $(seq 50); do [ -s "$SNAP" ] && break; sleep 0.1; done; kill -TERM "$pid"; wait "$pid" 2>/dev/null; HANG=""
 [ -z "$(ls -A "$T/tmp")" ] && ok "a killed mid-task run leaves no fixture behind" || bad "left in TMPDIR: $(ls "$T/tmp" | tr '\n' ' ')"
+LOOK=1; for name in "" new-demo; do
+  env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED="${name:-demo-skill}" python3 "$HERE/trigger_eval.py" --skill demo-skill \
+    --mid-task-set "$T/mid.json" --runs 1 --description LOOKED ${name:+--as-name "$name"} >/dev/null 2>&1
+  has "$SNAP.beside" backup && bad "a session can see the backup beside its folder"
+  cmp -s "$SKILL" "$T/original" && [ ! -e "$T/cfg/skills/new-demo" ] && ok "the skill survives a session that removes the backup (${name:-same name})" || { bad "the skill was lost with its backup"; mkdir -p "$T/cfg/skills/demo-skill"; cp "$T/original" "$SKILL"; rm -rf "$T/cfg/skills/new-demo"; }
+done; LOOK=""; rm -rf "$T/tmp"/*
+ORPHAN=1; SECONDS=0; EMPTY="" ; env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED=x python3 "$HERE/trigger_eval.py" --skill demo-skill \
+  --mid-task-set "$T/mid.json" --runs 1 --timeout 1 >/dev/null; ORPHAN=""
+[ "$SECONDS" -lt 6 ] && ok "the time limit holds when a command keeps the output open" || bad "a left-over command held the run for $SECONDS s"
 TOOLS='"Bash","mcp__chat__send"'; out="$(mid)"; TOOLS=""
 case "$out" in *'"instrument": "FAILURE"'*mcp__chat__send*) ok "a connector in a mid-task session stops the run";; *) bad "an unsafe mid-task session was scored: $out";; esac
 

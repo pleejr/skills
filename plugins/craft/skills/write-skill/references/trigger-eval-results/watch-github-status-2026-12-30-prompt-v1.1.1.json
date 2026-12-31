@@ -120,7 +120,7 @@
    {
     "query": "The Atlantis plan never started on my PR \u2014 is the VCS connection broken?",
     "should_trigger": false,
-    "trigger_rate": 0.5,
+    "trigger_rate": 1.0,
     "runs_failed": 0,
     "pass": false
    },

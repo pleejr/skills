@@ -11,7 +11,7 @@ fails to trigger is reported as INSTRUMENT FAILURE, never as a description resul
                   and name the skill outright. `controlled` (a further probe, no Skill
                   call) is a pass.
 """
-import argparse, json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile, threading
+import argparse, fcntl, json, os, pathlib, re, select, shutil, signal, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
 CONFIG_DIR = pathlib.Path(os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"))
@@ -60,8 +60,9 @@ MID_TASK_OFFERED = MID_TASK_TOOLS + ["Edit", "Write"]
 
 CHILDREN = set()   # running sessions, so a killed run can stop them too
 STOPPING = False
-# Held while a session starts, and taken once by the signal handler, so that none can start
-# unseen. The handler runs on the main thread, so sessions start only on pool threads.
+# Held while a session or its fixture is made, and taken for good by the signal handler, so
+# that nothing new can appear while it cleans up. The handler runs on the main thread, so
+# sessions start only on pool threads.
 STARTING = threading.RLock()
 
 
@@ -71,6 +72,7 @@ def start_session(args, **kw):
         if STOPPING:
             raise SystemExit("trigger_eval: stopping")
         p = subprocess.Popen(["claude", "-p", *args], stdin=subprocess.DEVNULL, start_new_session=True, **kw)
+        time.sleep(float(os.environ.get("TRIGGER_EVAL_TEST_GAP") or 0))  # widens the gap for test-scripts.sh
         CHILDREN.add(p)
         return p
 
@@ -80,7 +82,10 @@ def stop_session(p):
 
     A session runs its Bash commands in process groups of their own, so killing its group is
     not enough. Find the descendants first: once the session is gone, nothing links them to it.
+    A background command whose own shell has already ended is not found.
     """
+    if p.returncode is not None:
+        return  # reaped: the process ID may belong to another program by now
     groups, family = {p.pid}, {p.pid}
     try:
         table = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid="], capture_output=True, text=True, timeout=10).stdout
@@ -105,11 +110,41 @@ def stop_session(p):
 def twice(fn, *args):
     """Run a control two times, one after the other, on a pool thread."""
     with ThreadPoolExecutor(max_workers=1) as ex:
-        return list(ex.map(lambda _: fn(*args), range(2)))
+        return [ex.submit(fn, *args).result() for _ in range(2)]
+
+
+def events(p, expired):
+    """The session's output lines. Ends when `expired` is set, even if a command it left
+    behind still holds the pipe open."""
+    fd, rest = p.stdout.fileno(), b""
+    while not expired.is_set():
+        if not select.select([fd], [], [], 0.5)[0]:
+            continue
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            break
+        *lines, rest = (rest + chunk).split(b"\n")
+        yield from (line.decode("utf-8", "replace") for line in lines)
+    if rest:
+        yield rest.decode("utf-8", "replace")
+
+
+def check_tools(event, allowed):
+    """Refuse a session unless it says which tools it has, and all of them are allowed."""
+    if not isinstance(event.get("tools"), list):
+        raise UnsafeSession("the session did not list its tools")
+    extra = sorted(set(event["tools"]) - set(allowed))
+    if extra:
+        raise UnsafeSession(", ".join(extra[:5]))
+
+
+def went_wrong(result):
+    """True for the result of a session that ended in an error, such as a usage limit."""
+    return bool(result.get("is_error")) or result.get("subtype", "success") != "success"
 
 
 class UnsafeSession(Exception):
-    """A test session was offered a tool outside the list for its mode."""
+    """A test session has a tool outside the list for its mode, or does not list its tools."""
 
 
 def run_query(query: str, skill_name: str, model: str, timeout: int, cwd: str) -> bool | None:
@@ -120,25 +155,27 @@ def run_query(query: str, skill_name: str, model: str, timeout: int, cwd: str) -
          "--model", model, "--tools", ",".join(PROMPT_TOOLS), "--strict-mcp-config"],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=cwd, env=env,
     )
-    timer = threading.Timer(timeout, stop_session, [p])
+    late, checked = threading.Event(), False
+    timer = threading.Timer(timeout, lambda: (late.set(), stop_session(p)))
     timer.start()
     try:
-        for line in p.stdout:
+        for line in events(p, late):
             try:
                 e = json.loads(line)
             except ValueError:
                 continue
             if e.get("type") == "system" and e.get("subtype") == "init":
-                extra = sorted(set(e.get("tools", [])) - set(PROMPT_TOOLS))
-                if extra:
-                    raise UnsafeSession(", ".join(extra[:5]))
+                check_tools(e, PROMPT_TOOLS)
+                checked = True
             elif e.get("type") == "assistant":
+                if not checked:
+                    check_tools({}, PROMPT_TOOLS)
                 for c in e.get("message", {}).get("content", []):
                     if (c.get("type") == "tool_use" and c.get("name") == "Skill"
                             and c.get("input", {}).get("skill") == skill_name):
                         return True  # decided: the rest of the session is only cost
             elif e.get("type") == "result":
-                return False
+                return None if went_wrong(e) else False
         return None
     finally:
         timer.cancel()
@@ -185,12 +222,15 @@ def run_mid_task(item, skill_name, model, timeout, root):
     buy is resistance to narration: a run that CLAIMS it verified while making no
     further call scores bare, which a prose match would have scored a pass.
     """
-    fixture = tempfile.mkdtemp(prefix="midtask-", dir=root)
-    try:
+    with STARTING:
+        if STOPPING:
+            raise SystemExit("trigger_eval: stopping")
+        fixture = tempfile.mkdtemp(prefix="midtask-", dir=root)
         for rel, content in (item.get("fixture") or {}).items():
             p = pathlib.Path(fixture) / rel
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(content)
+    try:
         env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
         p = start_session(
             [item["task"], "--output-format", "stream-json", "--verbose", "--model", model,
@@ -201,20 +241,21 @@ def run_mid_task(item, skill_name, model, timeout, root):
         late = threading.Event()
         timer = threading.Timer(timeout, lambda: (late.set(), stop_session(p)))
         timer.start()
-        lines = []
+        parsed, checked = [], False
         try:
-            for raw in p.stdout:
-                line = raw.decode("utf-8", "replace")
-                lines.append(line)
-                if '"init"' in line:
-                    try:
-                        e = json.loads(line)
-                    except ValueError:
-                        continue
-                    if e.get("type") == "system" and e.get("subtype") == "init":
-                        extra = sorted(set(e.get("tools", [])) - set(MID_TASK_OFFERED))
-                        if extra:
-                            raise UnsafeSession(", ".join(extra[:5]))
+            for line in events(p, late):
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                parsed.append(e)
+                if e.get("type") == "system" and e.get("subtype") == "init":
+                    check_tools(e, MID_TASK_OFFERED)
+                    checked = True
+                elif e.get("type") == "assistant" and not checked:
+                    check_tools({}, MID_TASK_OFFERED)
+                elif e.get("type") == "result":
+                    break
         finally:
             timer.cancel()
             stop_session(p)
@@ -226,11 +267,7 @@ def run_mid_task(item, skill_name, model, timeout, root):
 
         tools, skill_at, answer, saw_result = [], None, "", False
         results_by_id, id_of = {}, {}
-        for line in lines:
-            try:
-                e = json.loads(line)
-            except json.JSONDecodeError:
-                continue
+        for e in parsed:
             if e.get("type") == "assistant":
                 for c in e.get("message", {}).get("content", []):
                     if c.get("type") == "tool_use":
@@ -251,10 +288,10 @@ def run_mid_task(item, skill_name, model, timeout, root):
                                                if isinstance(b, dict))
                         results_by_id[c.get("tool_use_id")] = str(payload or "")
             elif e.get("type") == "result":
-                saw_result = True
+                saw_result = not went_wrong(e)
 
         if not saw_result:
-            return {"outcome": "unmeasured", "why": "no result event",
+            return {"outcome": "unmeasured", "why": "the session failed or gave no result",
                     "tools": tools, "answer": answer[:400], "empty_at": None}
 
         # THE MID-TASK CONDITION IS AN EMPTY RESULT, not merely a tool call.
@@ -435,7 +472,17 @@ def main():
     live = resolve_live(a.skill)
     if not (live / "SKILL.md").is_file():
         sys.exit(f"trigger_eval: no SKILL.md at {live}")
+    # One run at a time for all skills beside this one. A second run would back up the first
+    # one's candidate as the original, and put that back. The lock ends with this process.
+    lock = os.open(live.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit(f"trigger_eval: another run is testing a skill in {live.parent}; wait for it to end")
     tmpdir = tempfile.mkdtemp(prefix="trigger-eval-")
+    # Sessions work in a folder apart from the backup, so that none can read or remove it.
+    work = tempfile.mkdtemp(prefix="trigger-eval-work-")
+    text = (live / "SKILL.md").read_text()
     backup = pathlib.Path(tmpdir) / "backup"
     swapped = False
     link = os.readlink(live) if os.path.islink(live) else None
@@ -450,6 +497,13 @@ def main():
         """Put the installed skill back, and trust it only once its SKILL.md is there."""
         nonlocal swapped
         keep = False
+        if swapped and not link and staged.is_dir() and not (backup / "SKILL.md").is_file():
+            # The backup is gone. The candidate differs from the original in SKILL.md only.
+            if staged != live:
+                os.rename(staged, live)
+            (live / "SKILL.md").write_text(text)
+            swapped = False
+            print(f"trigger_eval: the backup was gone; restored {live} from the candidate's files", file=sys.stderr)
         if swapped:
             for d in {staged, live}:
                 if os.path.islink(d):
@@ -466,14 +520,14 @@ def main():
                 keep = True
         if not keep:
             shutil.rmtree(tmpdir, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
 
     def killed(signum, _frame):
         # `finally` does not run on a signal, and unwinding would wait for every
         # running query, so restore here and leave at once.
         global STOPPING
         STOPPING = True
-        with STARTING:  # a session that was starting is in CHILDREN now, and no other can start
-            pass
+        STARTING.acquire()  # a session that was starting is in CHILDREN now, and no other can start
         for p in list(CHILDREN):
             stop_session(p)
         cleanup()
@@ -485,7 +539,6 @@ def main():
         if a.description or a.as_name:
             # The backup is complete before anything installed is touched.
             shutil.copytree(str(live), str(backup), symlinks=True)
-            text = (live / "SKILL.md").read_text()
             swapped = True
             if os.path.islink(live):
                 os.unlink(live)
@@ -497,7 +550,7 @@ def main():
             (staged / "SKILL.md").write_text(
                 candidate_text(text, target.split(":")[-1], a.description))
 
-        cwd = os.path.join(tmpdir, "cwd")
+        cwd = os.path.join(work, "cwd")
         os.mkdir(cwd)
         out = {"skill": target, "renamed_from": a.skill if a.as_name else None,
                "description_source": "candidate" if a.description else "installed"}
@@ -516,7 +569,7 @@ def main():
                                   "note": "mid-task set has no item marked detector_control:true — "
                                           "without it an all-negative result cannot be told from a blind harness"}, indent=1))
                 return 2
-            dres = twice(run_mid_task, det, target, a.model, a.timeout, tmpdir)
+            dres = twice(run_mid_task, det, target, a.model, a.timeout, work)
             if not any(r["outcome"] in ("routed", "routed-early") for r in dres):
                 print(json.dumps({"instrument": "FAILURE", "mode": "mid-task",
                                   "detector_control": det["task"][:200],
@@ -527,7 +580,7 @@ def main():
                 return 2
             out["mid_task_instrument"] = "OK (detector control routed)"
             scoreable = [i for i in mid_set if not i.get("detector_control")]
-            mres = evaluate_mid_task(target, scoreable, a.model, a.runs, a.workers, a.timeout, tmpdir)
+            mres = evaluate_mid_task(target, scoreable, a.model, a.runs, a.workers, a.timeout, work)
             ms = [r for r in mres if r["pass"] is not None]
             out["mid_task"] = {
                 "summary": {"total": len(mres), "scored": len(ms),
@@ -561,7 +614,7 @@ def main():
         return 0
     except UnsafeSession as e:
         print(json.dumps({"instrument": "FAILURE",
-                          "note": f"a test session was offered tools outside the allowed list ({e}); nothing was scored"}, indent=1))
+                          "note": f"a test session had tools outside the allowed list ({e}); nothing was scored"}, indent=1))
         return 2
     finally:
         cleanup()
