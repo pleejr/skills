@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Checks read-plan.py on a hand-written plan that holds each case it must tell apart.
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+fail=0
+has() { if grep -qF -- "$2" <<<"$out"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+hasnt() { if grep -qF -- "$2" <<<"$out"; then echo "FAIL $1"; fail=1; else echo "ok   $1"; fi; }
+
+python3 - "$work" <<'PY'
+import json, os, sys
+def rc(address, actions, **change): return {"address": address, "change": {"actions": actions, **change}}
+policy = {"Statement": [{"Effect": "Allow", "Action": ["s3:GetObject"], "Resource": "*"}], "Version": "2012-10-17"}
+wider = json.loads(json.dumps(policy)); wider["Statement"][0]["Effect"] = "Deny"
+plan = {"format_version": "1.2", "planned_values": {}, "resource_changes": [
+  rc("a.same", ["no-op"], before={}, after={}),
+  rc("a.imported", ["no-op"], before={}, after={}, importing={"id": "x"}),
+  rc("a.replaced", ["delete", "create"], before={"n": 1}, after={"n": 2}),
+  rc("a.timeout", ["update"], before={"check": [{"timeout": 5, "path": "/"}], "gone": "x"},
+     after={"check": [{"timeout": 9, "path": "/"}]}, after_unknown={"arn": True}),
+  rc("a.secret", ["update"], before={"password": "hunter2old", "tags": {"a": "1"}},
+     after={"password": "hunter2new", "tags": {"a": "2"}},
+     before_sensitive={"password": True}, after_sensitive={"password": True}),
+  rc("a.policy", ["update"], before={"policy": json.dumps(policy)}, after={"policy": json.dumps(wider, indent=4)}),
+  rc("a.reformatted", ["update"], before={"policy": json.dumps(policy)}, after={"policy": json.dumps(policy, indent=4)}),
+  rc("a.commented", ["update"], before={"acl": "{\n// old\n}"}, after={"acl": "{\n// new\n}"}),
+]}
+json.dump(plan, open(os.path.join(sys.argv[1], "plan.json"), "w"))
+json.dump({**plan, "errored": True}, open(os.path.join(sys.argv[1], "errored.json"), "w"))
+json.dump({"values": {}}, open(os.path.join(sys.argv[1], "state.json"), "w"))
+PY
+
+out="$(python3 "$here/read-plan.py" "$work/plan.json")"; code=$?
+[ "$code" = 0 ] && echo "ok   exit 0" || { echo "FAIL exit $code"; fail=1; }
+has   "counts the addresses"            "7 address(es) with an action"
+hasnt "leaves out a no-op"              "a.same"
+has   "keeps an import"                 "a.imported (import)"
+has   "shows a replacement"             "delete+create  a.replaced"
+has   "shows a nested attribute"        ".check[0].timeout: 5 -> 9"
+hasnt "leaves out what did not move"    ".check[0].path"
+has   "shows a removed attribute"       '.gone: "x" -> "<absent>"'
+has   "marks an unresolved value"       ".arn: <unknown until apply>"
+has   "reports a sensitive change"      ".password: <sensitive: changed>"
+hasnt "never prints a sensitive value"  "hunter2"
+has   "compares a document by structure" ".policy: 1 structural difference(s)"
+has   "names the difference inside it"  '.Statement[0].Effect: "Allow" -> "Deny"'
+has   "sees through reformatting"       ".policy: 0 structural difference(s)"
+has   "flags text it cannot parse"      "(text, not JSON: read by hand)"
+python3 "$here/read-plan.py" "$work/errored.json" >/dev/null 2>&1; [ $? = 1 ] && echo "ok   an errored plan exits 1" || { echo "FAIL errored"; fail=1; }
+python3 "$here/read-plan.py" "$work/state.json" >/dev/null 2>&1; [ $? = 2 ] && echo "ok   a state file exits 2" || { echo "FAIL state"; fail=1; }
+exit "$fail"
