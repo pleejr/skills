@@ -57,7 +57,7 @@ The user knows what you measured. The colleague does not, so mark it inside the 
 
 ## 5. Hand it over
 
-- **Do not send it** without an explicit "send it". "Write it" is not that. For Slack, follow the Slack drafting skill's sending rule where one is installed (`slack-draft` in `ww-slack`).
+- **Do not send it** without an explicit "send it". "Write it" is not that. For Slack, follow the Slack drafting skill's sending rule where one is installed.
 - **If told to send, send what was shown.** The fence was the preview, so do not rewrite it.
 - **Read it once as the recipient.** Cut unknown acronyms, identifiers only this session has seen, and sentences that make sense only to someone who watched the work.
 - **Add at most one line outside the fence:** what is still owed, or the choice to make.
