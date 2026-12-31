@@ -257,15 +257,20 @@ def is_trusted(directory, trusted):
 
     In a repository, trust is kept for the root of the main checkout, and covers
     its subdirectories and worktrees. Elsewhere it covers the subdirectories. A
-    repository nested in a trusted folder needs its own answer. In doubt this says
+    repository nested in a trusted folder needs its own answer, and so does a
+    subdirectory that brings its own settings or connectors. In doubt this says
     no, since a warning too many costs less than a peer that stops unseen.
     """
     trusted = {os.path.realpath(path) for path in trusted}
     directory = os.path.realpath(directory)
     root = repository_root(directory)
     if root is None:
-        return any(str(place) in trusted
-                   for place in (pathlib.Path(directory), *pathlib.Path(directory).parents))
+        here = pathlib.Path(directory)
+        if directory in trusted:
+            return True
+        own = (".claude/settings.json", ".claude/settings.local.json", ".mcp.json")
+        return (any(str(parent) in trusted for parent in here.parents)
+                and not any(os.path.lexists(here / name) for name in own))
     return root in trusted
 
 

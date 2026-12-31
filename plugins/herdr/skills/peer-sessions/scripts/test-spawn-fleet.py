@@ -38,10 +38,27 @@ git("worktree", "add", "-q", str(work / "tree"), cwd=repo)
 git("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", str(repo), "module", cwd=plain / "clone")
 (plain / "clone" / "module" / "deep").mkdir()
 git("init", "-q", "--bare", str(plain / "bare.git"), cwd=plain)
+for name, own in (("rules", ".claude/settings.json"), ("connector", ".mcp.json")):
+    (plain / name / own).parent.mkdir(parents=True)
+    (plain / name / own).write_text("{}")
+(plain / ".claude").mkdir()
+(plain / ".claude" / "settings.json").write_text("{}")
 trusted = {str(repo), str(plain), str(plain / "clone" / "module")}
 os.environ["GIT_DIR"] = str(repo / ".git")  # as in a git hook; it must not be taken for the answer
 trust = {place: fleet.is_trusted(str(work / place), trusted)
-         for place in ("repo", "repo/sub", "tree", "repo/nested", "plain/sub", "plain/clone", "plain/clone/module/deep", "plain/bare.git", ".")}
+         for place in ("repo", "repo/sub", "tree", "repo/nested", "plain/sub", "plain/clone", "plain/clone/module/deep", "plain/bare.git", "plain", "plain/rules", "plain/connector", ".")}
+
+# A git that speaks another language unless it is asked for C, then no git at all.
+(work / "bin").mkdir()
+stub = work / "bin" / "git"
+stub.write_text("#!/bin/sh\n[ \"$LC_ALL\" = C ] && echo 'fatal: not a git repository (or any of the parent directories)' >&2"
+                " || echo 'fatal: Kein Git-Repository' >&2\nexit 128\n")
+stub.chmod(0o755)
+path, os.environ["PATH"] = os.environ["PATH"], str(work / "bin")
+translated = fleet.is_trusted(str(plain / "sub"), trusted)
+stub.unlink()
+gitless = fleet.is_trusted(str(plain / "sub"), trusted)
+os.environ["PATH"] = path
 
 failed = False
 for name, ok in {
@@ -50,6 +67,11 @@ for name, ok in {
     "a nested repository does not": not trust["repo/nested"] and not trust["plain/clone"],
     "a trusted submodule covers its own subfolder": trust["plain/clone/module/deep"],
     "a folder that git cannot place is not trusted through its parent": not trust["plain/bare.git"],
+    "a trusted folder may have settings of its own": trust["plain"],
+    "a subfolder with its own settings or connectors needs its own answer":
+        not trust["plain/rules"] and not trust["plain/connector"],
+    "git is asked in English": translated,
+    "without git nothing is trusted, and nothing crashes": not gitless,
     "a parent of a trusted folder does not": not trust["."],
     "one missing pid is named, with its pane": "beta: no pid" in teardown(111, None)
     and "--pane wE:p5" in teardown(111, None),
