@@ -43,7 +43,7 @@ The lookup never asks for a password or opens a keychain prompt. A private GitHu
 
 A source type that `is not checked` can only be looked up by hand, at its own address.
 
-**A failed lookup can also hide.** If an earlier copy of the marketplace is on disk, the check compares with that and shows no failure. When a release is expected and not shown, look for an `error` beside the marketplace's name in `state.json`, in the `plugin-updates` folder of the config directory, right after a run with `--refresh`. A plain `git ls-remote` proves nothing, since it can sign in where the check does not.
+**A failed lookup can also hide.** If an earlier copy of the marketplace is on disk, the check compares with that and shows no failure. When a release is expected and not shown, look for an `error` beside the marketplace's name in `state.json`, in the `plugin-updates` folder of the config directory, right after a run with `--refresh`. For a local clone, an entry with no `upstream` means that nothing was looked up. A plain `git ls-remote` proves nothing, since it can sign in where the check does not.
 
 ## Settings
 
