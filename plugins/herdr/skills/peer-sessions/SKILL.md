@@ -40,7 +40,7 @@ Each argument is `NAME:DIR`. The name is the address to send to: a lowercase let
 | `workspace` (default) | new workspaces | a large fleet, or unrelated work |
 
 - **Use directories the user already works in.** A peer in a folder that `claude` does not trust yet stops at the trust prompt and hears nothing. Trust covers a whole repository with its subfolders and worktrees, but not another repository nested inside it. The script warns first. Tell the user which prompts they will have to answer.
-- **Run `git status --short --ignored=matching -uall` in each directory first, and keep the output.** Changes already there are the user's, and later nothing else tells them apart. A folder marked `!!` hides what is in it, so list one that a peer may write to, such as `tmp/`, with `git status --short --ignored -uall -- <folder>`, now and at the end.
+- **Run `git status --short --ignored=matching -uall` in each directory first, and keep the output.** Changes already there are the user's, and later nothing else tells them apart. A folder marked `!!` hides what is in it, so list one that a peer may write to, such as `tmp/`, with `git status --short --ignored -uall -- <folder>`, now and at the end. That shows new and removed files, not changed ones.
 - **Keep the default `auto` permission mode. Never start a peer with permissions bypassed.** Such a session holds incoming messages for a person to approve and returns no error, so the fleet looks healthy and hears nothing.
 - **If peers will change one repository, give each its own worktree.** See `references/herdr-rig.md`.
 
