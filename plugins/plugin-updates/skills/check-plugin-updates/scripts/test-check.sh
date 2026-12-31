@@ -194,10 +194,23 @@ done
 installed 1.0.0 "$S0" 2.1.0 "$D0"
 out="$(run | msg)"
 if printf '%s' "$out" | grep -q 'ver@mk 1.0.0 → 1.1.0'; then ck 0 "CONTROL: an update known from the earlier copy is still named"; else ck 1 "known update dropped: $out"; fi
-mv "$GH.off" "$GH"
+for when in "inside the interval" "in the run that failed"; do
+  if [ "$when" = "inside the interval" ]; then out="$(CG=0.4.0; installed 1.0.0 "$S0" 2.1.0 "$D0"; run | msg)"; else out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"; fi
+  if printf '%s' "$out" | grep -q 'cg@ext 0.4.0 → 0.6.0' && printf '%s' "$out" | grep -q 'not checked:.*cg@ext (lookup failed'; then ck 0 "CONTROL: so is an external plugin's, $when"; else ck 1 "known external update dropped $when: $out"; fi
+done
+mv "$GH.off" "$GH"; installed 1.0.0 "$S0" 2.1.0 "$D0"
 out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
 if ! printf '%s' "$out" | grep -q 'not checked'; then ck 0 "the next good lookup clears it"; else ck 1 "failure stuck: $out"; fi
 installed 1.1.0 "$S1" 2.2.0 "$D0"
+
+# 7f — one plugin with a source this check cannot read must not silence the rest.
+cp "$G/plugins/installed_plugins.json" "$T/inst.keep"
+catalog "$M" '[{"name":"ver","source":"./plugins/ver"},{"name":"unv","source":{"source":"url","url":"https://example.invalid/x.git"}}]'
+commit "$M" url-source >/dev/null; publish "$M"; installed 1.0.0 "$S0" 2.2.0 "$D0"
+out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
+if printf '%s' "$out" | grep -q 'ver@mk 1.0.0 → 1.1.0' && printf '%s' "$out" | grep -q "unv@mk (source type 'url' is not checked"; then ck 0 "an unsupported source is not checked, and the others still are"; else ck 1 "unsupported source broke the check: $out"; fi
+catalog "$M" '[{"name":"ver","source":"./plugins/ver"},{"name":"unv","source":"./plugins/unv"},{"name":"other","source":"./plugins/other"}]'
+commit "$M" back >/dev/null; publish "$M"; cp "$T/inst.keep" "$G/plugins/installed_plugins.json"
 
 # 7d — a GitHub source HTTPS cannot reach (private, no credential helper) is fetched over SSH.
 # Found live: a private marketplace read `not checked: pleejr-ww (lookup failed)` every session.

@@ -43,7 +43,7 @@ The lookup never asks for a password or opens a keychain prompt. A private GitHu
 
 A source type that `is not checked` can only be looked up by hand, at its own address.
 
-**`compared with an earlier copy`** means that the lookup failed, and an older copy of the marketplace was on disk. The outdated plugins it names are real, but there may be more. None of that marketplace's other plugins are counted as current.
+**`compared with an earlier copy`** means that the lookup failed, and an older copy of the marketplace was on disk. There may be updates that it does not name, and the rest of what was compared that way is not counted as current. If a line shows a latest version older than the installed one, the plugin was updated after that copy was made, so ignore the line.
 
 **A local clone with no upstream is never looked up, and the check does not say so.** When a release is expected and not shown, look at its entry in `state.json`, in the `plugin-updates` folder of the config directory: no `upstream` there means that nothing was looked up. A plain `git ls-remote` proves nothing, since it can sign in where the check does not.
 
