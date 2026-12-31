@@ -97,7 +97,7 @@ MC_SKILLS_REPO=<skills clone> "$S/apply.sh" --promote <name> --to skills|config 
 ## 5. Rules for the scripts
 
 - **A refusal is never bypassed.** `backup.sh` exits 2 on anything that looks like a credential, because autosave pushes with nobody watching. Move the value to a file with mode 600 and run it again. If the pattern misses a kind of secret, widen `MC_SECRET_RE` in `lib.sh`. Never remove the check.
-- **Autosave commits only this machine's folder.** Anything else in the config repo, such as a `shared/` edit, stays as it is, staged or not. During an unfinished merge there, it saves nothing until the merge is done.
+- **Autosave commits only this machine's folder.** Anything else in the config repo, such as a `shared/` edit, stays as it is, staged or not. During an unfinished merge or cherry-pick there, it saves nothing until that is finished, and nothing warns about it.
 - **Config is saved, and history is not:** no conversations, `projects/`, `sessions/`, telemetry, or caches. A skill's lasting on-or-off mode belongs in `skill-state/`, which is saved whole, together with `bin/`, `hooks/`, and `output-styles/`. A loose file is saved only if `MC_FILES` in `lib.sh` names it.
 - **No script here may start `claude`,** not even `claude --version`. They run from session hooks.
 - **The repository list** comes from `$MC_REPOS_DIR`, else `REPOS_DIR` in `skill-config.env`, else `~/Documents/repos`.

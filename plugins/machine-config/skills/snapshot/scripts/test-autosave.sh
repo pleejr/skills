@@ -65,8 +65,7 @@ fi
 if [ "$(git -C "$T/repo" rev-parse HEAD)" != "$(git -C "$T/remote.git" rev-parse main)" ]; then
   echo "FAIL: commit landed but the push died with the cancelled hook"; exit 1
 fi
-# Work somebody else staged in the same repo is not autosave's to commit or push. It must stay
-# staged, both when there is a snapshot to commit and when there is not.
+# Work somebody else staged in the same repo is not autosave's to commit or push. It must stay staged.
 ownfiles() { git -C "$T/repo" show --format= --name-only HEAD; }
 mkdir -p "$T/repo/shared"; echo draft > "$T/repo/shared/draft.md"; git -C "$T/repo" add shared/draft.md
 echo '{"a":4}' > "$T/cfg/settings.json"
@@ -79,5 +78,10 @@ if [ "$(git -C "$T/repo" rev-parse HEAD)" != "$head" ]; then echo "FAIL: a commi
 if [ "$(git -C "$T/repo" diff --cached --name-only)" != "shared/draft.md" ]; then
   echo "FAIL: the staged work did not stay staged"; exit 1
 fi
+# The same when backup.sh leaves nothing to commit: a fixture that reports drift and writes nothing.
+mkdir "$T/fake"; cp "$(dirname "$subject")"/*.sh "$T/fake/"
+printf '#!/bin/sh\n[ "$1" != --check ]\n' > "$T/fake/backup.sh"; chmod +x "$T/fake/backup.sh"
+said="$(MACHINE_CONFIG_VERBOSE=1 bash "$T/fake/autosave.sh" --no-push)"
+case "$said" in *"nothing staged"*) ;; *) echo "FAIL: staged work was taken for a snapshot: $said"; exit 1 ;; esac
 echo "PASS: work staged by somebody else stays staged and uncommitted"
 echo "PASS: snapshot, commit, and push survived hook cancellation; hook returned promptly"

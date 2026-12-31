@@ -57,6 +57,14 @@ run
 grep -q 'Numbered bullets' "$DST/Briefing.md"; ck $? "shared update: applied"
 ls "$DST"/Briefing.md.bak.* >/dev/null 2>&1; ck $? "shared update: backed the previous copy up"
 
+# No backup, no overwrite: a folder that takes no new file still allows writing the old one.
+style Briefing "Report work as a short briefing. Third version."
+rm -f "$DST"/Briefing.md.bak.*; chmod a-w "$DST"; run; chmod u+w "$DST"
+grep -q 'Numbered bullets' "$DST/Briefing.md"; ck $? "shared update: not applied when the backup fails"
+printf '%s' "$out" | grep -q 'could not back up'; ck $? "shared update: and says so"
+run
+style Briefing "Report work as a short briefing. Numbered bullets, expandable."; run
+
 # --- 4. a LOCAL edit is never overwritten ------------------------------------------------
 printf -- '---\nname: Briefing\n---\n\nMy own wording, hand written.\n' > "$DST/Briefing.md"
 run

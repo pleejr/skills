@@ -429,7 +429,7 @@ while IFS="$(printf '\t')" read -r name src; do
     drift=1
     echo "apply: output style '$name' -> shared copy updated"
     if [ "$check_only" -eq 0 ]; then
-      cp "$dst" "$dst.bak.$(date +%Y%m%d%H%M%S)"
+      cp "$dst" "$dst.bak.$(date +%Y%m%d%H%M%S)" || { echo "apply: could not back up $dst; left as it was" >&2; continue; }
       cp "$src" "$dst" && mc_record "$name" "$src_sum"
       echo "apply: updated $dst (backup alongside)"
     fi
@@ -440,7 +440,7 @@ while IFS="$(printf '\t')" read -r name src; do
   # style that predates the shared one under the same name. Never overwritten on its own.
   drift=1
   if [ "$force" -eq 1 ]; then
-    cp "$dst" "$dst.bak.$(date +%Y%m%d%H%M%S)"
+    cp "$dst" "$dst.bak.$(date +%Y%m%d%H%M%S)" || { echo "apply: could not back up $dst; left as it was" >&2; continue; }
     cp "$src" "$dst" && mc_record "$name" "$src_sum"
     echo "apply: FORCED output style '$name' over a local copy this machine did not install (backup alongside)"
   else
