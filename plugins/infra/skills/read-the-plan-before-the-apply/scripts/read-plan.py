@@ -4,6 +4,7 @@
   read-plan.py PLAN.json        PLAN.json is the output of `tofu show -json <planfile>`
 
 First every address with an action, then for each update every attribute that moves.
+A replacement is listed with the attributes that force it, where the plan names them.
 A string that holds a JSON document (a policy, an ACL, a dashboard) is compared by
 structure, because providers rewrite its text and a text diff is mostly reformatting.
 
@@ -44,6 +45,11 @@ def document(value):
         return None
 
 
+def text_document(value):
+    """True for a string with several lines, or one that looks like a document but is not JSON."""
+    return isinstance(value, str) and ("\n" in value or value.lstrip()[:1] in ("{", "["))
+
+
 def walk(path, before, after):
     """Yield one (path, before, after) for each structural difference."""
     if type(before) is not type(after):
@@ -68,13 +74,17 @@ def show_update(change):
     secret = [p for side in ("before_sensitive", "after_sensitive")
               for p, v in flat(change.get(side)) if v is True]
     late = [p for p, v in flat(change.get("after_unknown")) if v is True]
+    shown = 0
     for path in sorted(set(before) | set(after) | set(late)):
         old, new = before.get(path, ABSENT), after.get(path, ABSENT)
         if under(path, late):
             print(f"    {path}: <unknown until apply>")
-        elif old == new:
+            shown += 1
             continue
-        elif under(path, secret):
+        if old == new:
+            continue
+        shown += 1
+        if under(path, secret):
             print(f"    {path}: <sensitive: changed>")
         elif (doc_old := document(old)) is not None and (doc_new := document(new)) is not None:
             found = list(walk("", doc_old, doc_new))
@@ -82,8 +92,10 @@ def show_update(change):
             for inner, x, y in found:
                 print(f"        {inner}: {json.dumps(x)} -> {json.dumps(y)}")
         else:
-            note = "  (text, not JSON: read by hand)" if "\n" in f"{old}{new}" else ""
+            note = "  (text, not JSON: read by hand)" if text_document(old) or text_document(new) else ""
             print(f"    {path}: {json.dumps(old)} -> {json.dumps(new)}{note}")
+    if not shown:
+        print("    no attribute value moved")
 
 
 def main():
@@ -103,12 +115,20 @@ def main():
         print("read-plan: the plan errored, so it is incomplete", file=sys.stderr)
         return 1
 
-    changes = [rc for rc in plan.get("resource_changes", [])
+    listed = plan.get("resource_changes") or []
+    if not isinstance(listed, list) or not all(
+            isinstance(rc, dict) and "address" in rc and isinstance(rc.get("change"), dict)
+            and isinstance(rc["change"].get("actions"), list) for rc in listed):
+        print("read-plan: an entry in resource_changes has no address or change", file=sys.stderr)
+        return 2
+    changes = [rc for rc in listed
                if rc["change"]["actions"] != ["no-op"] or rc["change"].get("importing")]
     print(f"{len(changes)} address(es) with an action")
     for rc in changes:
         mark = " (import)" if rc["change"].get("importing") else ""
         print(f"  {'+'.join(rc['change']['actions'])}  {rc['address']}{mark}")
+        for path in rc["change"].get("replace_paths") or []:
+            print(f"    replaced because of: {'.'.join(str(part) for part in path)}")
     updates = [rc for rc in changes if rc["change"]["actions"] == ["update"]]
     if updates:
         print("\nattributes that move")

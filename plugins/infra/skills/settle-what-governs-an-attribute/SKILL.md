@@ -23,7 +23,7 @@ Never read config from a working tree. **Read the whole resource block to its cl
 |---|---|
 | State matches live, config differs | the field is **ignored**, not drifted. Look for `lifecycle { ignore_changes = [...] }` below the lines that were found |
 | State has it, live does not | a leftover, if it was deleted outside Terraform: the log says `Drift detected (delete)` and the summary `0 to destroy`. A `delete` among the planned changes is a real destroy |
-| Live has it, config says nothing | the provider does not manage a field it was never given, and reports no drift. A provider upgrade that handles it differently can turn the same config into *remove it*, in every environment at once |
+| Live has it, config says nothing | look the field up in the provider's schema. **`Optional` and `Computed`:** it persists, with no drift. **Only `Optional`:** the next plan removes it. A provider upgrade that handles it differently can turn the same config into *remove it*, in every environment at once |
 | The block was deleted from config, plan says `No changes` | with no block, the field counts as *not configured*, not as *empty*. `ingress = []` plans the removal; deleting the blocks does not |
 
 One live `get-*` or `describe-*` call tells a leftover from a real resource.

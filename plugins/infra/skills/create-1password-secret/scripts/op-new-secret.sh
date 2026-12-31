@@ -9,7 +9,7 @@
 # in the session first; with --staged it also requires every metadata flag the type uses, so
 # a staged run has no prompt that shows typing. --staged is the stager's last word: a value
 # pasted before Enter usually joins it and is refused rather than stored. A paste before Enter
-# is shell input all the same (see SKILL.md, Boundaries): it is on screen and in shell history,
+# is shell input all the same (see SKILL.md, Limits): it is on screen and in shell history,
 # and shell syntax in it (; > | & $) acts before this script runs.
 #
 # Types and what each prompts for (hidden = no echo, entered twice unless --once):

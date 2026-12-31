@@ -25,12 +25,12 @@ The totals follow from that list. They are not the prediction.
 
 **Never judge by counts or status.** Two plans with the same `+0 ~2 -0` can touch different things, and a green check means only that planning worked. A plan with 40 destroys gets the same green check.
 
-If the runner publishes its plan, as Atlantis does in a pull-request comment or behind its check, read it there. An attribute it names without values is **unread**, not unchanged.
+If the runner publishes its plan, as Atlantis does in a pull-request comment or behind its check, read it there. An attribute it names without values is **unread**, not unchanged. **It counts as unexplained, and so stops the apply,** until a plan that shows its values is read.
 
 For the full document, plan the same commit locally, without a lock and without applying. Use the tool that already manages this state, or the repository's own wrapper:
 
 ```bash
-plan_dir=$(mktemp -d); echo "$plan_dir"      # note the path; section 6 deletes it
+plan_dir=$(mktemp -d); echo "$plan_dir"      # set plan_dir to this path again in every later call; section 6 deletes it
 tofu plan -lock=false -out="$plan_dir/tfplan" && tofu show -json "$plan_dir/tfplan" > "$plan_dir/plan.json"
 ```
 
@@ -46,7 +46,7 @@ tofu plan -lock=false -out="$plan_dir/tfplan" && tofu show -json "$plan_dir/tfpl
 python3 "${CLAUDE_SKILL_DIR}/scripts/read-plan.py" "$plan_dir/plan.json"
 ```
 
-It lists each address with an action, then each attribute that moves. This turns "3 target groups change" into "only `health_check.timeout` moves, so nothing restarts".
+It lists each address with an action, then each attribute that moves in an update, and what forces a replacement. This turns "3 target groups change" into "only `health_check.timeout` moves, so nothing restarts".
 
 - **`<unknown until apply>`** means unverified. Never report it as no change.
 - **`<sensitive: changed>`** counts as read on an attribute that was predicted. On any other, it is unexplained.
@@ -65,7 +65,7 @@ The causes need opposite responses:
 |---|---|---|---|
 | An update to something the change does not touch, with values unknown until apply | a data source waits for a pending change, so everything that reads it is listed | nothing that the data source reads has changed | a side effect of the graph; say so explicitly |
 | Something that looks like console drift, being undone | **the branch is older than the last apply** | check the merge base | rebase and plan again; applying would undo someone's change |
-| No change on something believed to be wrong | two resource types can share one API object, and the type is never compared | an attribute that the declared type must have is empty | a clean plan cannot answer this; read the live object |
+| A clean plan on something believed to be correct, such as a fresh import | two resource types can share one API object, and the type is never compared | an attribute that the declared type must have is empty | a clean plan cannot answer this; read the live object |
 | An empty list on a membership or attachment resource | the API refuses `[]` | it fails at apply, not at plan | do not take a clean plan as proof that the apply will work |
 | A credential error on an import or a local operation | every provider in the configuration is set up, not only the one in use | the error names an unrelated provider | supply that provider's credentials |
 
@@ -73,12 +73,12 @@ If none of these fits, the address is **unexplained**.
 
 ## 5. Give the verdict
 
-**One unexplained address stops the whole plan,** not only that address. A prediction that was wrong once cannot vouch for the rest. Never report "mostly as expected".
+**One unexplained address, or one unread attribute, stops the whole plan,** not only that address. A prediction that was wrong once cannot vouch for the rest. Never report "mostly as expected".
 
 ```
 Expected: <addresses and actions, as stated before the plan>
 Plan:     <+N ~N -N>
-            <action> <address>   [predicted | explained: <cause> | UNEXPLAINED]
+            <action> <address>   [predicted | explained: <cause> | UNEXPLAINED | UNREAD: <attribute>]
 Updates:  <attribute>: <before> -> <after>
 Verdict:  proceed | stop — <the address nobody predicted>
 ```

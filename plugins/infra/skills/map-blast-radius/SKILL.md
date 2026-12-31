@@ -79,7 +79,7 @@ Search for floating pins with the commands in `references/pins-and-probes.md`, a
 
 | Release | Exact pins | Range with an upper limit | Branch, bare `>=`, or no version |
 |---|---|---|---|
-| Minor | nothing until bumped | arrives everywhere at once, open branches included | arrives everywhere at once |
+| Minor | nothing until bumped | arrives everywhere at once, open branches included, if the range allows it (`~> 4.5.0` takes patches only) | arrives everywhere at once |
 | Major | nothing until bumped | does not arrive | arrives at the next init |
 
 To see what a range resolves to, run the probe in that reference instead of arguing about it.
@@ -89,9 +89,10 @@ To see what a range resolves to, run the probe in that reference instead of argu
 Pausing or changing a job moves the effect downstream, and the scheduler does not know about it. Search the deployed code for the tables the job writes, and list what reads them:
 
 ```bash
-grep -rEn '(from|join)[[:space:]]+<schema>\.<table>' <deployed-code>/
+grep -rniE '<schema>\.<table>' <deployed-code>/
 ```
 
+- **Separate the readers from the writers by eye.** A quoted name, a templated one, or one without its schema needs its own search. Until those have run, "nothing reads it" is not an answer.
 - **Compare schedules.** Readers left running on a paused job's tables do not fail; they act on old data, such as sending a message to the wrong audience.
 - **Ask how the job finds new data.** One that reads from a saved point catches up later. One that compares against its last snapshot permanently loses anything that appeared and disappeared during the pause.
 

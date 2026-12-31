@@ -44,4 +44,12 @@ check "no line is lost" '[ "$(grep -v "^$" "$work/v.tf" | sort)" = "$(grep -v "^
 check "alpha comes first" '[ "$(grep -n "^variable" "$work/v.tf" | head -1 | cut -d: -f2-)" = "variable \"alpha\" {" ]'
 check "file header stays at the top" '[ "$(head -1 "$work/v.tf")" = "# File header." ]'
 check "first block keeps its own comment" 'grep -B1 "^variable \"zebra\"" "$work/v.tf" | grep -q "Zebra is the stripe count"'
+
+# A header that holds a blank line must stay whole: cut there, a block lands inside it.
+printf '%s\n' '/* Inputs for the module.' '' 'Keep these sorted. */' 'variable "zebra" {' '}' '' 'variable "alpha" {' '}' >"$work/c.tf"
+run "$work/c.tf" >/dev/null
+check "a block comment at the top stays whole" '[ "$(sed -n 3p "$work/c.tf")" = "Keep these sorted. */" ]'
+printf '%s\n' 'locals {' '  a = 1' '' '  b = 2' '}' 'variable "zebra" {' '}' '' 'variable "alpha" {' '}' >"$work/l.tf"
+run "$work/l.tf" >/dev/null
+check "another block at the top stays whole" '[ "$(sed -n 1,5p "$work/l.tf" | tr "\n" "|")" = "locals {|  a = 1||  b = 2|}|" ]'
 exit "$fail"

@@ -15,7 +15,13 @@ wider = json.loads(json.dumps(policy)); wider["Statement"][0]["Effect"] = "Deny"
 plan = {"format_version": "1.2", "planned_values": {}, "resource_changes": [
   rc("a.same", ["no-op"], before={}, after={}),
   rc("a.imported", ["no-op"], before={}, after={}, importing={"id": "x"}),
-  rc("a.replaced", ["delete", "create"], before={"n": 1}, after={"n": 2}),
+  rc("a.replaced", ["delete", "create"], before={"n": 1}, after={"n": 2}, replace_paths=[["n"]]),
+  rc("a.was_secret", ["update"], before={"key": "hunter2a"}, after={"key": "hunter2b"}, before_sensitive={"key": True}),
+  rc("a.now_secret", ["update"], before={"key": "hunter2c"}, after={"key": "hunter2d"}, after_sensitive={"key": True}),
+  rc("a.whole_secret", ["update"], before={"auth": [{"token": "hunter2e"}]}, after={"auth": [{"token": "hunter2f"}]},
+     before_sensitive={"auth": True}, after_sensitive={"auth": True}),
+  rc("a.marked_only", ["update"], before={"n": 1}, after={"n": 1}, after_sensitive={"n": True}),
+  rc("a.one_line", ["update"], before={"acl": "{a: 1,}"}, after={"acl": "{a: 2,}"}),
   rc("a.timeout", ["update"], before={"check": [{"timeout": 5, "path": "/"}], "gone": "x"},
      after={"check": [{"timeout": 9, "path": "/"}]}, after_unknown={"arn": True}),
   rc("a.secret", ["update"], before={"password": "hunter2old", "tags": {"a": "1"}},
@@ -27,15 +33,22 @@ plan = {"format_version": "1.2", "planned_values": {}, "resource_changes": [
 ]}
 json.dump(plan, open(os.path.join(sys.argv[1], "plan.json"), "w"))
 json.dump({**plan, "errored": True}, open(os.path.join(sys.argv[1], "errored.json"), "w"))
+json.dump({**plan, "resource_changes": [{"address": "a.broken"}]}, open(os.path.join(sys.argv[1], "broken.json"), "w"))
+json.dump({**plan, "resource_changes": None}, open(os.path.join(sys.argv[1], "none.json"), "w"))
 json.dump({"values": {}}, open(os.path.join(sys.argv[1], "state.json"), "w"))
 PY
 
 out="$(python3 "$here/read-plan.py" "$work/plan.json")"; code=$?
 [ "$code" = 0 ] && echo "ok   exit 0" || { echo "FAIL exit $code"; fail=1; }
-has   "counts the addresses"            "7 address(es) with an action"
+has   "counts the addresses"            "12 address(es) with an action"
 hasnt "leaves out a no-op"              "a.same"
 has   "keeps an import"                 "a.imported (import)"
 has   "shows a replacement"             "delete+create  a.replaced"
+has   "says what forces a replacement"  "replaced because of: n"
+has   "hides a value marked before only" ".key: <sensitive: changed>"
+has   "hides a value inside a marked list" ".auth[0].token: <sensitive: changed>"
+has   "says so when only a mark moved"  "no attribute value moved"
+has   "flags a one-line document"       '"{a: 1,}" -> "{a: 2,}"  (text, not JSON: read by hand)'
 has   "shows a nested attribute"        ".check[0].timeout: 5 -> 9"
 hasnt "leaves out what did not move"    ".check[0].path"
 has   "shows a removed attribute"       '.gone: "x" -> "<absent>"'
@@ -48,4 +61,6 @@ has   "sees through reformatting"       ".policy: 0 structural difference(s)"
 has   "flags text it cannot parse"      "(text, not JSON: read by hand)"
 python3 "$here/read-plan.py" "$work/errored.json" >/dev/null 2>&1; [ $? = 1 ] && echo "ok   an errored plan exits 1" || { echo "FAIL errored"; fail=1; }
 python3 "$here/read-plan.py" "$work/state.json" >/dev/null 2>&1; [ $? = 2 ] && echo "ok   a state file exits 2" || { echo "FAIL state"; fail=1; }
+python3 "$here/read-plan.py" "$work/broken.json" >/dev/null 2>&1; [ $? = 2 ] && echo "ok   a broken entry exits 2" || { echo "FAIL broken"; fail=1; }
+python3 "$here/read-plan.py" "$work/none.json" >/dev/null 2>&1; [ $? = 0 ] && echo "ok   a plan with no changes exits 0" || { echo "FAIL none"; fail=1; }
 exit "$fail"

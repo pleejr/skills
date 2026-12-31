@@ -2,8 +2,8 @@
 """
 tfsort_safe — a content-preserving wrapper around `tfsort`.
 
-`tfsort` (>=0.7.1) alphabetically sorts Terraform `variable`/`output` blocks, but
-it DROPS standalone / commented-out blocks and section comments that are not the
+`tfsort` alphabetically sorts Terraform `variable`/`output` blocks, but some
+versions DROP standalone / commented-out blocks and section comments that are not the
 doc-comment directly attached to a retained block. That is silent content loss.
 
 This wrapper guarantees the invariant: **a file is only ever written if every
@@ -106,10 +106,12 @@ def parse_units(text):
         m = BLOCK_START.match(lines[i])
         if m:
             if header is None:
-                # the comment touching the first block is its own; whatever comes
-                # before the last blank line is the file header, which stays at top
+                # the # or // comment lines touching the first block are its own;
+                # anything else (a /* */ comment, another block) stays at the top,
+                # because cutting inside it would put a block in the middle of it
                 cut = len(pending)
-                while cut > 0 and pending[cut - 1].strip() != "":
+                while (cut > 0 and pending[cut - 1].lstrip().startswith(("#", "//"))
+                       and "*/" not in pending[cut - 1]):
                     cut -= 1
                 header, lead = pending[:cut], pending[cut:]
             else:

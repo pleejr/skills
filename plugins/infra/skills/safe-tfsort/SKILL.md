@@ -32,7 +32,7 @@ find . -maxdepth 3 -type f \( -name 'variables*.tf' -o -name 'outputs*.tf' \) -p
 |---|---|---|
 | `ok` | already sorted | none |
 | `sorted` | sorted, nothing lost | none |
-| `restored` | `tfsort` dropped comments, and the wrapper put them back with the block they preceded | check that each comment sits in the right place |
+| `restored` | `tfsort` dropped comments, and the wrapper put them back with the block they preceded | check that each comment sits in the right place. A `#` header that touches the first block, with no blank line between, moves with that block |
 | `REVERTED` | sorting would lose the listed lines, or give invalid HCL; **the file was left as it was** | see below |
 | `ERROR` | `tfsort` failed or the file could not be read, often because the HCL was already invalid | report it; the file was left as it was |
 
