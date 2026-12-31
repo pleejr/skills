@@ -18,7 +18,7 @@ S="${CLAUDE_SKILL_DIR}/scripts"
 
 - **Run `status` first.** If another status line is set, `wire` replaces it and saves it, and `unwire` restores it. **Tell the user which script will be replaced before running `wire`.**
 - **To change the options** (`--padding 2`, or `--interval N`, where 0 turns the timed refresh off), run `unwire` and then `wire` with the option. On an entry that is already wired, `wire` ignores them.
-- **An update moves the script's path.** A hook corrects it at the next session start, or `"$S/wire.sh" heal` from the new version's folder. In the session that did the update, `heal` is still the old copy, and changes nothing without saying so. `STATUSLINE_HEAL=0` turns the hook off.
+- **An update moves the script's path.** A hook corrects it at the next session start, or `"$S/wire.sh" heal` from the new version's folder. In the session that did the update, `heal` is still the old copy, and changes nothing without saying so. `STATUSLINE_HEAL=0` turns off the hook and `heal` run by hand; `wire` still corrects the path.
 - The entry is recognized by the marker `CC_STATUSLINE=pleejr` in its command. An entry without it belongs to someone else, and only `wire` ever replaces it. Every write backs up `settings.json` first.
 
 ## What each part means
@@ -56,14 +56,15 @@ It appears only when both variables reach the session, for example from an `expo
 |---|---|
 | A countdown | time left since the last login it knows of |
 | Amber `login soon` | the last hour. It starts nothing, since logging in now would reuse the session and not extend it |
-| Red `sso expired` | a live check failed. Only a real sign-in failure turns it red, never a network fault |
+| Red `sso expired` | a live check failed. A sign-in failure or incomplete SSO settings turn it red, never a network fault |
 | Dim `sso ok` | the check passes, but the login time is unknown or older than the assumed length |
-| Nothing | no login in date is known, and the latest check has not passed: there is no result yet, or the network failed |
+| Nothing | no login in date is known, and the latest check has not passed: there is no result yet, the network failed, the profile name is wrong, or `aws` is missing |
 
 - **It checks every 5 minutes, and opens the browser when a check finds the session ended,** for the user to approve. That can be at once, if the session has already ended when the clock is turned on. Say so before turning it on. A missed prompt is not repeated, unless a network fault falls between two failed checks; the user runs the command shown in red.
 - **If the countdown is wrong,** find out which of these it is:
   - The assumed length is wrong. Set `STATUSLINE_AWS_SSO_HOURS` to the real one.
-  - It missed a login made elsewhere, since it notices one only when a check passes after one that failed. `"$S/sso.sh" login <session>` signs in and starts the clock again. **Have the user agree first, and use it only after the session has ended:** during a live one it starts the clock without extending the session.
+  - It missed a login made elsewhere, since it notices one only when a check passes after one that failed. That cannot be corrected while the session lives. The next sign-in it sees puts it right.
+- **To sign in by hand after the session has ended,** such as after a missed prompt: `"$S/sso.sh" login <session>`, which also starts the clock. **Have the user agree first, and never run it during a live session:** it would start the clock without extending the session. It prints nothing and exits 0 even when the sign-in fails, so check that `~/.local/state/claude-statusline/sso-login-<session>` changed.
 - **To remove it,** unset the variables. Its files are in `~/.local/state/claude-statusline`.
 
 After changing a script, run `scripts/test-wire.sh`. It uses no network, and writes only to a temporary directory.
