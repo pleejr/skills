@@ -586,6 +586,14 @@ def print_teardown(layout, reports):
             "  # No pid resolved. Read each pane with "
             "`herdr pane process-info --pane <id>` before you close it."
         )
+    if pids:
+        for name, report in sorted(reports.items()):
+            if not isinstance(report.get("pid"), int):
+                pane = report.get("pane") or "<id>"
+                print(
+                    f"  # {name}: no pid, so the kill above misses it. Read it with "
+                    f"`herdr pane process-info --pane {pane}` before you close anything."
+                )
     if layout["placement"] == "workspace":
         for workspace in layout["workspaces"]:
             print(f"  herdr workspace close {workspace}")

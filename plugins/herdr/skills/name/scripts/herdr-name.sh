@@ -147,10 +147,14 @@ cmd_set() {
   [ -z "$orig" ] || printf '%s\n' "$orig" >"$(state_file orig)"
 
   if [ -n "$topic" ]; then
-    printf '%s\n' "$topic" >"$(state_file topic)" 2>/dev/null || true
-    herdr workspace report-metadata "$(ws)" \
+    if herdr workspace report-metadata "$(ws)" \
       --source "$SOURCE_ID" --token "topic=$topic" --ttl-ms 86400000 \
-      >/dev/null 2>&1 || true
+      >/dev/null 2>&1; then
+      printf '%s\n' "$topic" >"$(state_file topic)" 2>/dev/null || true
+    else
+      printf 'topic failed: space %s does not show it\n' "$(ws)" >&2
+      topic=""
+    fi
   fi
 
   printf 'space %s: %s\n' "$(ws)" "$label"

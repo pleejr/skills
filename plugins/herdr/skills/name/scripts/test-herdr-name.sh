@@ -12,7 +12,7 @@ if [ -e "$STUB/down" ] && [ "$1 $2" != "workspace get" ]; then echo '{"error":"s
 case "$1 $2" in
   "workspace get") printf '{"result":{"workspace":{"label":"%s","tokens":{}}}}\n' "$(cat "$STUB/label")" ;;
   "workspace rename") printf '%s' "$4" >"$STUB/label"; echo '{"result":{}}' ;;
-  "workspace report-metadata") printf '%s\n' "$*" >>"$STUB/meta"; echo '{"result":{}}' ;;
+  "workspace report-metadata") [ -e "$STUB/nometa" ] && exit 1; printf '%s\n' "$*" >>"$STUB/meta"; echo '{"result":{}}' ;;
   "pane list") cat "$STUB/panes" ;;
 esac
 SH
@@ -37,6 +37,9 @@ check "set sends the topic"          'grep -q "topic=Fix token refresh" "$work/m
 check "a second set keeps the first original" '[ "$(cat "$work/state/wT.orig")" = General ]'
 err="$("$N" set "Billing Auth" "Untangle every expired refresh token" 2>&1 >/dev/null)"
 check "a long topic is trimmed on a word" '[ "$err" = "topic trimmed to 28 chars: Untangle every expired" ]'
+
+touch "$work/nometa"; out="$("$N" set "Billing Auth" "Fix token refresh" 2>"$work/err")"; rm "$work/nometa"
+check "a failed topic is not reported as set" '[[ $out == *"Billing Auth"* && $out != *topic* ]] && grep -q "topic failed" "$work/err"'
 
 echo '{"result":{"panes":[{"agent":"claude"},{"agent":"claude"}]}}' >"$work/panes"
 "$N" reset >/dev/null
