@@ -1,47 +1,50 @@
-# audit-the-instrument — the incidents behind the rules
+# The incidents behind the rules
 
-Full narratives for the one-clause incidents in `SKILL.md`. Each is a wrong answer that was held confidently; several were acted on. Most also exist as lesson notes in the consuming vault's `memory/`.
+Section numbers match `SKILL.md`. Every entry is a wrong answer that someone held with confidence, and several were acted on.
 
-## §1 Did the harness run at all?
+## 1. Did it run at all?
 
-- **Tools the harness depends on.** A job reported all six of its tests `*** HUNG *** exit=137` at an identical ~20 seconds. Exit 137 is SIGKILL, and both `timeout` and `gtimeout` were absent from the host, so the harness killed everything unconditionally. Identical exit codes at identical durations across structurally different tests describe the harness, not the system.
-- **Hand-firing is not the wiring.** A session-capture hook was recorded verified end to end because its exact command, fired manually with a hook-shaped payload, exited 0. The real hook had never once succeeded from the usual working directory: the host aborts that hook type after about a second when no explicit `timeout` is set, and the script needed 3.14 seconds there.
-- **Identity and parameters.** Two "successful" runs of an SSH diagnostic used a throwaway test credential, so the production credential was never exercised.
+- **Missing tools.** A job reported all six tests as `*** HUNG *** exit=137`, each at about 20 seconds. Exit 137 means SIGKILL. Neither `timeout` nor `gtimeout` was installed, so the harness killed everything.
+- **Hand-run is not wired.** A session-capture hook was recorded as verified because its command, run by hand with a hook-shaped payload, exited 0. The real hook had never succeeded from the usual directory. With no explicit `timeout`, the host stopped that hook type after about a second, and the script needed 3.14.
+- **Wrong identity.** Two "successful" runs of an SSH diagnostic used a throwaway test credential. The production credential was never tried.
 
-## §2 Did the input parse the way it reads?
+## 2. Was the input read as intended?
 
-- `ssh -G` and `ssh -v` resolve hashed, bracketed and negated forms a literal grep misses — a grep of a hostname against a hashed `known_hosts` produced a "missing entry" root cause while the same job's `ssh -v` log said the host key was known.
-- `--terms "a b c d e"` on a comma-separated flag collapsed into one term, matched nothing, and returned `FRESH — no prior work matched` while an open ticket sat in the active sprint. The named verdict was more dangerous than `[]` would have been: `[]` invites "did I ask that right?", `FRESH (content layer only)` looks like a judgement the tool reached.
+- **Hashed entries.** A grep for a hostname in a hashed `known_hosts` file produced a "missing entry" root cause. The same job's `ssh -v` log said the host key was known.
+- **One term instead of five.** A quoted phrase passed to a comma-separated flag matched nothing and returned `FRESH — no prior work matched`, while an open ticket sat in the active sprint. An empty list would have raised a question; the verdict did not.
 
-## §3 What population did it cover?
+## 3. What population did it cover?
 
-- **Which refs.** An audit of every caller of a changed module read `origin/main` in each consuming repo and concluded "zero exposure". `main` was never the population at risk — an open pull request, cut before the pinning commit, still carried the old constraint and failed hours later.
-- **Which copy.** The first pass of that same audit read local working copies up to four commits behind and reported three call sites as primed to fail. Pure fiction, caught only because it contradicted merges verified minutes earlier.
-- **Denominator.** A sweep of 13 workspaces for errored runs returned zero — but only 5 had run since the change. "0 of 13" and "0 of 5 that ran" are different findings.
-- **Wrong index.** Paging a workspace-wide channel enumeration to 113 results found no match, reported as "the bot cannot see the channel". The channel was private, the bot was already a member, and the call asking a principal for *its own* memberships returned it immediately from a list of 11.
-- **API population traps.** A metric queried on one dimension returns `0 datapoints` when it is published under two; a metrics call capped at 1440 datapoints returns empty when the period is too small for the window.
+- **Refs.** An audit read `origin/main` in every repository that used a changed module and concluded "zero exposure". An open pull request, cut before the fix, still carried the old constraint and failed hours later.
+- **Copies.** The first pass of that audit read local checkouts up to four commits behind and reported three callers as about to fail. None were. It was caught only because it contradicted merges verified minutes earlier.
+- **Denominator.** A sweep of 13 workspaces found no errored runs, but only 5 had run since the change.
+- **Index.** A listing of 113 channels did not contain the target, and was reported as "the bot cannot see the channel". The channel was private and the bot was a member. Asking for the bot's own memberships returned it at once, in a list of 11.
+- **API traps.** A metric queried on one dimension returned `0 datapoints` because it is published under two. A call capped at 1,440 datapoints returned nothing when the period was too small for the window.
 
-## §4 When did it run, and against which tree?
+## 4. When did it run, and against which tree?
 
-- **Timing.** A session-start check ran before the drop-in that syncs the store it watches, read the pre-sync state, and reported clean while an update sat on disk unread for the whole session. Not broken, misconfigured, or disabled — **early** — and it fires correctly for every drift predating the sync, so it has a history of working that says nothing about the case it cannot see. Glob order was the only thing declaring the producer/consumer edge; a prefix forcing the probe last is load-bearing, and a rename re-opens the bug silently.
-- **Tree.** A maintenance step aimed at an isolated worktree went looking for a file that is deliberately untracked — so it cannot exist in a worktree at all — found nothing, and reported success for nine consecutive releases. The absence was structural. A branch cut from a stale ref answers a search for existing work with the same silence, and *"nobody has written this yet"* is an ordinary thing to be true.
-- **Reproducing the timing.** Re-running a blind probe faithfully reproduces its blindness — it passes again for the same reason, and the second pass reads as confirmation.
+- **Too early.** A session-start check ran before the step that syncs the store it watches. It reported clean while an update sat unread for the whole session. The check worked for every change made before the sync, so its history looked good. Name order was the only thing deciding which ran first.
+- **Impossible place.** A maintenance step pointed at a worktree looked for a deliberately untracked file. Such a file cannot exist there, so the step found nothing and reported success for nine releases in a row.
 
-## §5 Can the result discriminate?
+## 5. Could it tell the difference?
 
-- **Degenerate negative.** Probing a vendor entitlement endpoint, two known abilities returned `204` (positive control passed); the ability under test returned `404` across four spellings, read as "not licensed". A deliberately invented ability name returned the *same* `404`: the endpoint answers `404` for "no such ability" and does not model that feature at all.
-- **Working fallback.** Ten consecutive end-to-end database probes all succeeded while two resolvers disagreed about the endpoint; removing the redundant path produced intermittent production failures within seconds. Counting passes measured the union; repeated resolution counting found what the probe could not.
-- **Authored fixture.** Ten tests minting their own tokens proved the comparison worked and never touched whether the expected value matched what the real producer emits. It did not, and the check refused every valid login.
+- **Same answer for everything.** Two known abilities on a vendor endpoint returned `204`. The one in question returned `404` under four spellings, read as "not licensed". An invented name also returned `404`. The endpoint does not model that feature at all.
+- **Fallback.** Ten end-to-end database checks passed while two resolvers disagreed about the address. Removing the redundant path caused production failures within seconds. Resolving the name many times and counting the answers would have shown it.
+- **Own fixture.** Ten tests that issued their own tokens proved the comparison worked. None checked the expected value against what the real producer sends. It was different, and every valid login was refused.
 
-## §6 A green is the dangerous direction
+## 6. Did the number really move?
 
-A watcher polled a host for a reboot by comparing boot time against a baseline, parsed with a greedy `sed -n 's/.*sec = \([0-9]*\).*/\1/p'` that matched the *last* `sec = ` in `{ sec = …, usec = 361877 }` — `usec`. It saw a value differing from the baseline, declared the reboot on its **first poll**, slept 45 seconds, and ran every check against a host still shutting down. Six green results, exit 0.
+- **Fewer findings, worse image.** A rebuilt image scanned at 195 findings against 5,499. It was missing `build-essential`, `libssl-dev`, and the browser's runtime libraries, and their vulnerabilities had gone with them.
+- **Lagging index.** A maintenance-window target came back empty on 20 polls over ten minutes, while the tag and the registration both read correctly. It appeared at about thirty minutes with nothing changed.
 
-The output contained its own refutation: the host was never observed unreachable, uptime was hours, login sessions predated the "reboot", and the boot epoch printed unchanged inside the check body. The real run showed the service had failed two binds before succeeding — the false pass reported one clean start, the exact opposite, and would have made a load-bearing restart setting look removable.
+## 7. Is it a false green?
 
-- **Proxy one step short.** An unattended backup logged `current` every run while its snapshot sat untracked: it compared snapshot files against the source and drew a conclusion about *being backed up*, never consulting the destination. Writing the snapshot is what made the check pass, so the first failure to commit poisoned every later run — the check could only fire once.
+- **The reboot that had not happened.** A watcher compared boot time with a baseline, using `sed -n 's/.*sec = \([0-9]*\).*/\1/p'` on `{ sec = …, usec = 361877 }`. It matched `usec`, saw a different value, and declared the reboot on its first poll. Forty-five seconds later it ran every check against a host still shutting down: six passes, exit 0.
+  - The output refuted itself. The host was never seen unreachable, uptime was hours, and the login sessions predated the "reboot".
+  - The real run showed the service failing twice before it started. The false pass reported one clean start, which would have made a necessary restart setting look removable.
+- **One step short.** An unattended backup logged `current` on every run while its snapshot was never committed. It compared the snapshot with the source and never looked at the destination. Writing the snapshot made the check pass, so it could warn only once.
 
-## §7 A false failure inside a guard
+## 8. Did a guard stop a script by mistake?
 
 ```sh
 i=0
@@ -49,8 +52,10 @@ while [ ! -S /var/run/daemon.socket ] && [ $i -lt 30 ]; do i=$((i+1)); done
 [ -S /var/run/daemon.socket ] || { echo "FAIL: socket never appeared"; exit 1; }
 ```
 
-No delay in the loop: it spins 30 iterations in under a millisecond, measuring iterations rather than elapsed time. Two hosts reported `FAIL` under `set -e` and exited **before the join step**, having already removed the old package and installed the new binaries. The daemon was healthy on both, a few hundred milliseconds later than never. Same session: `cmd | grep -v 'noise'; echo rc=$?` reads **grep's** status, and `grep -v` exits 1 when it filters everything, so a successful operation reported `rc=1`.
+Nothing in the loop waits, so 30 rounds take under a millisecond. Two hosts reported `FAIL` and stopped before the join step, with the old package already removed and the new one installed. The daemon was healthy on both a few hundred milliseconds later.
 
-## §9 When the instrument is one you wrote
+In the same session, `cmd | grep -v 'noise'; echo rc=$?` reported `rc=1` for a successful command, because `grep -v` exits 1 when it filters out every line.
 
-An empty file grepped for four values reported all four `ABSENT`; the blank `live set entries:` count is what exposed it.
+## 10. When you wrote the check
+
+- **Empty input.** A file searched for four values reported all four `ABSENT`. The file was empty, and only the blank `live set entries:` count showed it.

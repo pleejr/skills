@@ -1,0 +1,50 @@
+[
+ {
+  "query": "From now on always give times in UTC. Put that in the vault CLAUDE.md as a standing rule.",
+  "should_trigger": true
+ },
+ {
+  "query": "The always-on budget is full. Should we raise it or trim?",
+  "should_trigger": true
+ },
+ {
+  "query": "Remove the rule about stacked PRs from the vault's always-on CLAUDE.md.",
+  "should_trigger": true
+ },
+ {
+  "query": "Promote this memory note to an always-on rule.",
+  "should_trigger": true
+ },
+ {
+  "query": "lint-always-on failed. What do we cut?",
+  "should_trigger": true
+ },
+ {
+  "query": "Reword the always-on rule on commit messages in the vault CLAUDE.md.",
+  "should_trigger": true
+ },
+ {
+  "query": "Wrap up the session and save what we learned to the vault.",
+  "should_trigger": false
+ },
+ {
+  "query": "Write a CLAUDE.md for this new Python repo.",
+  "should_trigger": false
+ },
+ {
+  "query": "Add a hook that blocks pushes to main.",
+  "should_trigger": false
+ },
+ {
+  "query": "Critically review this design doc.",
+  "should_trigger": false
+ },
+ {
+  "query": "Allow npm test in my permissions.",
+  "should_trigger": false
+ },
+ {
+  "query": "Remember that the staging host moved.",
+  "should_trigger": false
+ }
+]

@@ -74,12 +74,16 @@ def check_map(entries):
     return errors
 
 
+def skipped(root, f):
+    """In a vendored or hidden directory — .git, or another worktree under .worktrees/."""
+    return any(part in SKIP_DIRS or (part.startswith(".") and part not in KEEP_HIDDEN)
+               for part in f.relative_to(root).parts[:-1])
+
+
 def files(roots):
     for root in roots:
         for f in pathlib.Path(root).rglob("*"):
-            rel_parts = f.relative_to(root).parts
-            if any(part in SKIP_DIRS or (part.startswith(".") and part not in KEEP_HIDDEN)
-                   for part in rel_parts[:-1]) or not f.is_file():
+            if skipped(root, f) or not f.is_file():
                 continue
             if f.suffix not in TEXT_EXT or f.name.endswith(".bak") or ".bak." in f.name:
                 continue
@@ -109,7 +113,7 @@ def main():
     # is a broken command, so it is an exact hit like any other.
     for root in a.root:
         for l in pathlib.Path(root).rglob("*"):
-            if not l.is_symlink() or any(part in SKIP_DIRS or part == ".git" for part in l.parts):
+            if not l.is_symlink() or skipped(root, l):
                 continue
             target = str(l.readlink())
             for e, _, _ in compiled:

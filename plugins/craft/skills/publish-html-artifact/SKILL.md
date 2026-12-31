@@ -1,67 +1,102 @@
 ---
 name: publish-html-artifact
-description: This skill should be used whenever a document, plan, runbook, report, write-up, tracker, or any other readable page is to be published as a claude.ai Artifact — build it as a plain HTML page from the house template, never as a Claude Docs (Docs viewer) document. Produces one-column HTML where prose, tables, and figures share a single width. For a runbook it adds phased step tables whose Status column lives in the page's shared db so the text never goes stale. Triggers: "make an artifact", "publish this as a page", "write up the plan", "make a runbook", "turn this into a doc", "put this in an artifact", "share this as a page", "rewrite the plan doc", "make a tracker for this", "fix the layout of the artifact", "make the tables the same width". Distinct from the built-in `docs` skill and the Docs Artifact type (Claude Docs viewer, fixed text column, content-sized tables) — this replaces them for every document, by the user's standing instruction. Distinct from `artifact-design` (generic page design guidance, which this applies through its template) and from `confluence-page` (a page on Confluence, not claude.ai). NOT for slides, a canvas design, or a dashboard of live metrics — use those Artifact types; NOT for a .docx/.pdf file the user asks for by format.
-version: 1.0.0
-summary: Publishes documents, plans, runbooks, and reports as plain HTML Artifacts from one adjustable house template — never the Claude Docs viewer — with a db-backed Status column so runbooks never go stale.
+description: This skill should be used whenever a document, plan, runbook, report, write-up, tracker, or any other readable page is to be published as a claude.ai Artifact. Builds it as a plain HTML page from the house template, never as a Claude Docs (Docs viewer) document: one column, with prose, tables, and figures at the same width. A runbook also gets phased step tables whose Status column lives in the page's shared database, so its text never goes out of date. Triggers: "make an artifact", "publish this as a page", "write up the plan", "make a runbook", "turn this into a doc", "put this in an artifact", "share this as a page", "rewrite the plan doc", "make a tracker for this", "fix the layout of the artifact", "make the tables the same width". Distinct from the built-in `docs` skill and the Docs Artifact type (Claude Docs viewer, fixed column, tables sized to their content) — this replaces them for every document, by the user's standing instruction. Distinct from `artifact-design` (general page design) and from `confluence-page` (a page on Confluence). NOT for slides, a canvas design, or a dashboard of live metrics — use those Artifact types; NOT for a .docx or .pdf file requested by format.
+version: 2.0.0
+summary: Publish documents, plans, runbooks, and reports as plain HTML Artifacts from one house template — never the Claude Docs viewer — with runbook status kept in a database so the text never goes out of date.
 ---
 
-# publish-html-artifact — documents as HTML pages, never the Docs viewer
+# Publish a document as an HTML page
 
-Every document that becomes a claude.ai Artifact is a plain HTML page built from `assets/template.html`. The Claude Docs viewer is not used: it fixes the text column and sizes each table to its content. Widths cannot be made consistent and its layout cannot be adjusted. This is the user's standing instruction; it outranks the Artifact tool's preference for the Docs type and the `docs` skill's "default for any document".
+Build every document from `assets/template.html`. Never use the Docs type, the `docs` skill, or the Claude Docs connector: that viewer fixes the text column and sizes each table to its content, so widths cannot match and the layout cannot be changed. This is the user's standing instruction. It outranks a tool's preference for Docs, and its general advice on page design.
 
-## 1. Before writing
+## 1. Prepare
 
-1. Run `Artifact(action: "quickstart", intent: "other", design_systems: false)` once per new page. It carries the page contract (skeleton, CSP, theme, size). Ignore the Docs type it lists; take the plain-page path.
-2. A runbook keeps shared state: load `artifact-capabilities` before writing it (the tool requires this for any `capabilities`). A static page does not need it.
-3. Decide the shape:
-   - **Runbook** — work to be followed to completion (a migration, a rollout, a cutover). Phased steps, owners, checks, live status. §3.
-   - **Static page** — a plan, report, decision record, or explainer that is read, not worked. Same template minus the runbook blocks.
+**Read the page rules once per session,** with whichever artifact tools the session has:
 
-## 2. Build from the template
+| Step | Built-in `Artifact` tool | `claude-artifacts` connector |
+|---|---|---|
+| Page rules | `Artifact` `quickstart`, `intent: "other"`, `design_systems: false` | `guide`, topic `pages` |
+| Database rules, runbook only | the `artifact-capabilities` skill | `describe_capabilities`, `db` |
+| Publish | `Artifact` `publish` | `publish_files`; the file must begin with `<!DOCTYPE html>` |
+| Declare the database | `capabilities` on publish | `declare_capabilities`, after the first publish |
+| Read and write status | `ArtifactData` | `db_list`, `db_write` |
 
-Copy `assets/template.html` to the scratchpad (one folder per page, `index.html`), then fill it. Keep the template's structure and tokens: that is what makes every page share one layout and what lets the layout be changed in one place.
+**Choose the shape:**
+- **Runbook:** work followed to completion, such as a migration or a cutover. Section 3 applies.
+- **Static page:** a plan, report, decision record, or explainer. Delete the template's `RUNBOOK ONLY` blocks and both scripts.
 
-- **One width.** Everything — paragraphs, lists, tables, figures — spans `--w`. Tables use `width: 100%`.
-- **Columns fit their content.** Give every short-value column (numbers, IDs, dates, owners, statuses, short codes) class `fit` on its `th` and every `td`: it shrinks to its longest value and never wraps. Long-text columns take the space left and wrap. A column whose values run past about 30 characters is a text column, not `fit`. Keep `fit` headers as short as the values.
-- **Layout changes go to the tokens**, not per element: `--w`, `--gap-section`, `--gap-block`, `--radius`, the fonts, and the palette. When the user asks for a layout change (wider, tighter, different spacing), change the token in this page. Change it in `assets/template.html` too when it should hold for future pages.
-- **Placeholders** are `{{…}}`. Replace every one; a page that ships with a `{{` is unfinished (`grep -c '{{' index.html` must be 0).
-- **Figures** are inline SVG drawn with the tokens (`var(--fg)`, `var(--muted)`, `var(--accent)`), inside `.figure`. Words in the drawing are only facts stated elsewhere on the page.
-- **Header:** the lead states the goal in one or two plain sentences, with no links and no current state. Tickets go in the `.refs` list beneath it, one row each: the key as a link, then what that ticket covers in a few words. Never thread ticket links through the lead's prose.
-- **Self-explanatory tables.** Column headers, plain actions, and checks that name their value carry the page; when a step is unclear, simplify the table.
-- **Voice:** briefing register — sections open with their point, specifics over adjectives. No status prose (below).
-- **Title:** `<title>` is the page's name, two to four words; the explanation goes in the publish `description`.
-- **Title case** for the page title, every `h1`–`h6` heading, and every tab: capitalize each word except articles, conjunctions, prepositions, and similar function words (for example `a`, `an`, `the`, `and`, `but`, `or`, `nor`, `for`, `yet`, `so`, `if`, `when`, `because`, `while`, `than`, `of`, `in`, `on`, `at`, `by`, `to`, `with`, `from`, `per`, `as`, `via`, `vs`), which stay lowercase unless they are the first or last word or follow a colon. Capitalize each part of a hyphenated compound except function words (`Break-Glass`, `Day-to-Day`); a particle that completes a compound noun is capitalized (`Sign-In`, `Opt-In`). Identifiers keep their own case (`ww-dev`). Every other word is capitalized, verbs (`Is`, `Be`), pronouns (`It`), and phrasal-verb particles (`Set Up`) included. A tab is any `role="tab"` element. Runbook phase titles render as headings and follow the rule. Column headers, table cells, badges, buttons, and body text stay in sentence case.
+## 2. Fill in the template
 
-## 3. Runbooks: written to be followed, never to go stale
+Copy it to the scratchpad as `index.html`, one folder per page, and keep its structure and tokens.
 
-A runbook's text says what to do and how to know it is done; it never says how far along the work is. Every sentence that narrates progress ("the stack is built", "waiting on X", "as of today") is wrong the moment work moves, which is why such pages rot.
+- **One width.** Paragraphs, lists, tables, and figures all span `--w`.
+- **Fit short columns.** Put class `fit` on the `th` and every `td` of a column of numbers, ids, dates, owners, statuses, or codes. It shrinks to the longest value and never wraps. Values over about 30 characters belong in a text column. Keep the header as short as the values.
+- **Change layout through tokens** (`--w`, `--gap-section`, `--gap-block`, `--radius`, fonts, palette), never on one element. Change `assets/template.html` as well when the user wants it for future pages.
+- **Replace every `{{…}}`.** `grep -c '{{' index.html` must print 0.
+- **Lead:** the goal in one or two plain sentences, with no links and no current state. Tickets go in the `.refs` list below it, one row each: the linked key, then what it covers.
+- **Tables:** plain headers, plain actions, and checks that name a value. If a step is unclear, simplify the table.
+- **Figures:** inline SVG in `.figure`, drawn with the tokens (`var(--fg)`, `var(--muted)`, `var(--accent)`). Words in a drawing repeat facts stated on the page.
+- **Voice:** each section opens with its point, and uses specifics over adjectives.
+- **Title:** two to four words in `<title>`. The explanation goes in the publish description.
 
-- **Steps live in `#runbook-data`** (JSON in the page): phases, each with `id`, `title`, `note`, and steps as `[number, action, owner, check]`.
-  - **Action** — an imperative ("Raise the service to desired 1").
-  - **Owner** — a person's first name or role, plain text.
-  - **Check** — an observable value read from the running system ("the service runs 1/1 and `/health/ready` returns 200"), never "merged" or "applied".
-  - The last step of a phase that ends a ticket is "Close <ticket>", checked by every row above it reading Done.
-- **Status lives only in the db**, collection `steps`, document id `s<phase>-<n>` (`1.10` → `s1-10`), body `{status, updatedAt}`, status one of `not_started`, `in_progress`, `blocked`, `done`. No document means **not set** (dashed): blank is unknown, not "not started". The progress bar and per-phase counts are computed from it — never write a count into the text.
-- **Publish with** `capabilities: {db: {rules: [{path: "steps", read: "view", write: "admin"}]}, user: {}}` so viewers read status and editors change it.
-- **Seed after the first publish** with one `ArtifactData` `batch` of `set` writes: only statuses verified from the running system or the user's own; leave others unset. A later status change is an `ArtifactData` write (pinned with `if_version`), never a republish.
-- **Verify once:** `ArtifactData list` of `steps` at `as_level: "interact"` (reads succeed) and one `set` at `as_level: "interact"` (must be refused). Report both in one line.
-- **Below the phases** only stable material: the design figure and a Decisions table (`Decision · By · Date`). A new decision is a new row.
+**Use title case** in the page title, every heading, every runbook phase title, and every `role="tab"` element.
+- Capitalize every word, including short verbs, pronouns, and the particle in a phrasal verb (`Is`, `It`, `Set Up`).
+- Leave articles, conjunctions, and prepositions in lowercase (`a`, `the`, `and`, `or`, `if`, `when`, `of`, `in`, `to`, `with`, `from`, `per`, `as`, `via`, `vs`), unless first, last, or after a colon.
+- Capitalize the parts of a hyphenated compound the same way: `Break-Glass`, `Day-to-Day`, `Sign-In`.
+- Identifiers keep their own case. Column headers, cells, badges, buttons, and body text use sentence case.
 
-## 4. Publish and hand over
+## 3. Runbooks
 
-- **Scan for comma faults before every publish**, first or republish. Keep the page file locally: apply each edit to it, scan it, then send the same edit. Scan the whole file plus a scratch file holding the title and any description: `python3 "${CLAUDE_SKILL_DIR}/scripts/serial-comma-scan.py" index.html <meta-file>`. It prints each "A, B and C" shape, then each comma before a conjunction that looks like it closes no list, and a count of each. A conjunction hit after an item longer than six words or between quoted items is often a correct Oxford comma: keep it only when it closes a real list of three or more. Read every hit in its source line: add the Oxford comma to each real list of three or more and delete or reword around any other comma directly before a conjunction. The conjunction section checks *and*, *but*, *or*, *nor*, *so*, *yet*, and the common subordinators (*since*, *because*, *although*, *though*, *unless*, *whereas*, *while*, *when*, *whenever*, *wherever*, *whether*, *once*, *if*, *until*); read a comma before any other subordinator by eye, above all *as*, *for*, *where*, *after*, *before*, and multi-word ones (*even though*, *as long as*): the single words are also prepositions or adverbs. The scan cannot see an item wrapped across a source line, quoted items (`"a", "b" and "c"`, single quotes too), text in backticks, an item holding an abbreviation such as "e.g.", a list around an inline tag that carries a `title`, `alt`, `aria-label`, or `content` attribute, a plural possessive (*users'*) in a later item, a literal `<` or `>` in an item, or script text after a comparison such as `a<b`. The conjunction check also passes a clause comma in a sentence that already holds a comma (after an introductory phrase or an aside); reread every ", and", ", or", ", nor", ", and/or", and ", &" in such sentences. Check every case in this paragraph by eye. No hook checks commas in what the artifact tools send, which makes this scan the only automated check on a page.
-- Publish with `icon` (one generic word, first publish only) and a one-sentence `description`.
-- Rewriting a page published earlier: republish the same file path or pass its `url` after a `read`. A page that started life as a Docs doc cannot become HTML at the same link: publish a new page, then replace the doc's content with one line pointing to it.
-- A page with `db` is organization-internal and private until shared: tell the user who needs it shared and with what access (edit, to set statuses).
-- Say plainly what was not checked (the page was not viewed in a browser unless it was).
+The text says what to do and how to know it is done. It never says how far the work has got, because "the stack is built" or "as of today" is wrong as soon as something moves.
 
-## 5. Checklist
+**Steps** go in the `#runbook-data` JSON: phases with `id`, `title`, `note`, and steps as `[number, action, owner, check]`.
+- **Action:** an instruction, "Raise the service to desired 1".
+- **Owner:** a first name or a role.
+- **Check:** a value read from the running system, "the service runs 1/1 and `/health/ready` returns 200". Never "merged" or "applied".
+- **The last step of a phase that ends a ticket** is "Close <ticket>", checked by every row above it reading Done.
 
-- [ ] Built from `assets/template.html`; no `{{` left.
-- [ ] Lead is the goal alone, no links; tickets sit in the `.refs` list.
-- [ ] Every table full width; every short-value column carries `fit` on its `th` and every `td`; no `fit` value runs past about 30 characters; no element narrower or wider than `--w`.
-- [ ] No status prose, counts, or "as of" lines in the text.
-- [ ] `serial-comma-scan.py` run on the final file, the title, and the description; every real list of three or more carries the Oxford comma and every other comma before a conjunction is deleted or reworded; the by-eye checks in §4 are done.
-- [ ] Titles, headings, and tabs follow the §2 title-case rule.
-- [ ] Runbook: checks are observable values; db rules declared; seeded statuses verified; rules verified at `interact`.
-- [ ] Never the Docs type, the `docs` skill, or the Claude Docs connector.
+**Status** lives only in the database, in collection `steps`. Step `1.10` is document `s1-10`, with body `{status, updatedAt}`. The status is `not_started`, `in_progress`, `blocked`, or `done`. A missing document shows as "Not set", which means unknown. The page computes its own counts, so never write one in the text.
+
+**Declare the access rules:** `{db: {rules: [{path: "steps", read: "view", write: "admin"}]}, user: {}}`. Viewers read status, and editors change it.
+
+**Seed after the first publish,** in one batch. Set only statuses verified on the running system or given by the user, and leave the rest unset. Later changes are database writes pinned to the document's current version, never a republish.
+
+**Test the rules once, at level `interact`:** a list of `steps` must succeed, and a `set` must be refused. Report both in one line.
+
+**Below the phases,** keep only what does not change: the design figure, and a Decisions table (`Decision · By · Date`) that gains a row per decision.
+
+## 4. Check commas before every publish
+
+This applies to a republish too. Edit the local file, scan it, then send that same edit. Put the title and description in a second file and scan both:
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/scripts/serial-comma-scan.py" index.html <meta-file>
+```
+
+It lists series missing the Oxford comma, then commas before a conjunction that seem to close no list. Read each hit in its line:
+
+- **A real list of three or more** gets the Oxford comma.
+- **Any other comma directly before a conjunction** is deleted or reworded. After a long or quoted item it may be a correct Oxford comma; keep it only if it closes a real list.
+
+**Then read by eye what the scan misses.** Nothing else checks an artifact's commas.
+- Lists that wrap across source lines, quoted items, text in backticks, items with "e.g.", a plural possessive, or a literal `<` or `>`, and lists around a tag with a `title`, `alt`, `aria-label`, or `content` attribute.
+- Script text after a comparison such as `a<b`.
+- A comma before "as", "for", "where", "after", "before", "even though", "as long as", or any other such word the scan does not name.
+- Every ", and", ", or", ", nor", ", and/or", and ", &" in a sentence that already holds a comma.
+
+## 5. Publish and hand over
+
+- **Send** a one-sentence description, and on the first publish one generic word as the icon.
+- **To rewrite a page,** read it, then republish to the same link. A page that began as a Docs document cannot become HTML there: publish a new page, and replace the document's content with one line pointing to it.
+- **Say who needs access.** A page is private until it is shared, and a page with a database stays inside the organization by default. Name who needs it, and that setting a status takes edit access.
+- **Say what was not checked,** including that the page was not viewed in a browser, unless it was.
+
+## 6. Final check
+
+- [ ] Built from the template, with no `{{` left, and not a Docs document.
+- [ ] The lead is only the goal; tickets are in `.refs`.
+- [ ] Everything spans `--w`; short columns carry `fit` on the `th` and every `td`.
+- [ ] No progress, counts, or "as of" in the text.
+- [ ] The comma scan ran on the final file, title, and description, and the by-eye checks are done.
+- [ ] Titles, headings, and tabs are in title case.
+- [ ] Runbook: checks are observable values, seeded statuses were verified, and the rules were tested at `interact`.

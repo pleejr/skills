@@ -1,0 +1,50 @@
+[
+ {
+  "query": "Write up the migration plan and publish it as an artifact.",
+  "should_trigger": true
+ },
+ {
+  "query": "Make a runbook page for the database cutover that we can tick off as we go.",
+  "should_trigger": true
+ },
+ {
+  "query": "Turn this into a doc I can share as a page.",
+  "should_trigger": true
+ },
+ {
+  "query": "The tables in that artifact are all different widths. Fix the layout.",
+  "should_trigger": true
+ },
+ {
+  "query": "Put this report in an artifact.",
+  "should_trigger": true
+ },
+ {
+  "query": "Make a tracker page for these rollout steps.",
+  "should_trigger": true
+ },
+ {
+  "query": "Update the Confluence page for the on-call runbook.",
+  "should_trigger": false
+ },
+ {
+  "query": "Make a slide deck from these notes.",
+  "should_trigger": false
+ },
+ {
+  "query": "Export this as a .docx file.",
+  "should_trigger": false
+ },
+ {
+  "query": "Write the README for this repo.",
+  "should_trigger": false
+ },
+ {
+  "query": "Build a live dashboard of request latency.",
+  "should_trigger": false
+ },
+ {
+  "query": "Summarize this file for me.",
+  "should_trigger": false
+ }
+]

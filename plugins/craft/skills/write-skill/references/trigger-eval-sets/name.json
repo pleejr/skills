@@ -1,0 +1,14 @@
+[
+ {"query": "Name this space after what we're doing.", "should_trigger": true},
+ {"query": "Rename the herdr space to something about the billing work.", "should_trigger": true},
+ {"query": "What is this space called?", "should_trigger": true},
+ {"query": "Put the space's original name back.", "should_trigger": true},
+ {"query": "Set the space topic to the token refresh fix.", "should_trigger": true},
+ {"query": "Update the space name, we've moved on to the DNS cutover.", "should_trigger": true},
+ {"query": "Rename this tab to logs.", "should_trigger": false},
+ {"query": "Open a new herdr workspace for the frontend repo.", "should_trigger": false},
+ {"query": "Rename this variable to retry_count everywhere.", "should_trigger": false},
+ {"query": "Suggest a name for our new internal CLI tool.", "should_trigger": false},
+ {"query": "Split this pane and tail the server log in it.", "should_trigger": false},
+ {"query": "Which peer sessions are live right now?", "should_trigger": false}
+]

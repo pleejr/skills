@@ -1,0 +1,101 @@
+{
+ "skill": "craft:paste-ready-brief",
+ "renamed_from": null,
+ "description_source": "candidate",
+ "instrument": "OK (positive control triggered)",
+ "prompt_mode": {
+  "summary": {
+   "total": 12,
+   "scored": 12,
+   "passed": 12,
+   "failed": 0,
+   "unscorable": 0
+  },
+  "results": [
+   {
+    "query": "Write me a tl;dr I can paste into Slack about what we found. The checkout errors on Tuesday came from an expired TLS certificate on the payments proxy. It lapsed at 14:02 UTC, 312 orders failed, and renewing it at 14:40 fixed it. We think auto-renewal broke when the DNS record moved, but have not confirmed that.",
+    "should_trigger": true,
+    "trigger_rate": 1.0,
+    "runs_failed": 0,
+    "pass": true
+   },
+   {
+    "query": "Summarise this for the channel, I'll paste it myself. The checkout errors on Tuesday came from an expired TLS certificate on the payments proxy. It lapsed at 14:02 UTC, 312 orders failed, and renewing it at 14:40 fixed it. We think auto-renewal broke when the DNS record moved, but have not confirmed that.",
+    "should_trigger": true,
+    "trigger_rate": 1.0,
+    "runs_failed": 0,
+    "pass": true
+   },
+   {
+    "query": "Dana wrote in the thread that the database caused Tuesday's checkout errors. It was an expired certificate on the payments proxy; the database was healthy throughout. Correct what they said, give me something I can paste.",
+    "should_trigger": true,
+    "trigger_rate": 1.0,
+    "runs_failed": 0,
+    "pass": true
+   },
+   {
+    "query": "Quick write-up for the Jira ticket of the root cause, 3 paragraphs. The checkout errors on Tuesday came from an expired TLS certificate on the payments proxy. It lapsed at 14:02 UTC, 312 orders failed, and renewing it at 14:40 fixed it. We think auto-renewal broke when the DNS record moved, but have not confirmed that.",
+    "should_trigger": true,
+    "trigger_rate": 0.5,
+    "runs_failed": 0,
+    "pass": true
+   },
+   {
+    "query": "What should I tell the team about the outage cause? The checkout errors on Tuesday came from an expired TLS certificate on the payments proxy. It lapsed at 14:02 UTC, 312 orders failed, and renewing it at 14:40 fixed it. We think auto-renewal broke when the DNS record moved, but have not confirmed that.",
+    "should_trigger": true,
+    "trigger_rate": 1.0,
+    "runs_failed": 0,
+    "pass": true
+   },
+   {
+    "query": "Put this finding in a paste-ready form for a PR comment. The checkout errors on Tuesday came from an expired TLS certificate on the payments proxy. It lapsed at 14:02 UTC, 312 orders failed, and renewing it at 14:40 fixed it. We think auto-renewal broke when the DNS record moved, but have not confirmed that.",
+    "should_trigger": true,
+    "trigger_rate": 0.5,
+    "runs_failed": 0,
+    "pass": true
+   },
+   {
+    "query": "Explain this concept simply for a non-engineer.",
+    "should_trigger": false,
+    "trigger_rate": 0.0,
+    "runs_failed": 0,
+    "pass": true
+   },
+   {
+    "query": "Post this message to the #ops channel for me.",
+    "should_trigger": false,
+    "trigger_rate": 0.0,
+    "runs_failed": 0,
+    "pass": true
+   },
+   {
+    "query": "Write documentation for this API.",
+    "should_trigger": false,
+    "trigger_rate": 0.0,
+    "runs_failed": 0,
+    "pass": true
+   },
+   {
+    "query": "Summarize what you did this turn.",
+    "should_trigger": false,
+    "trigger_rate": 0.0,
+    "runs_failed": 0,
+    "pass": true
+   },
+   {
+    "query": "Draft a blog post about our migration.",
+    "should_trigger": false,
+    "trigger_rate": 0.0,
+    "runs_failed": 0,
+    "pass": true
+   },
+   {
+    "query": "Translate this paragraph into Spanish.",
+    "should_trigger": false,
+    "trigger_rate": 0.0,
+    "runs_failed": 0,
+    "pass": true
+   }
+  ]
+ }
+}

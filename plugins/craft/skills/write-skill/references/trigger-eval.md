@@ -1,45 +1,56 @@
-# Trigger evaluation — why `trigger_eval.py` exists, and how to read a mid-task run
+# Trigger tests: why this script, and how to run the mid-task kind
 
-Moved out of `SKILL.md` §7 on 2026-09-01. The verdict below was **measured 2026-08-13 on Claude Code 2.1.231**; the bundled `skill-creator`'s `run_eval.py` now also detects a `Read` of the command file (so count 1 is partly stale) — **not re-measured** since. Re-measure before trusting either harness on a new Claude Code version.
+`scripts/trigger_eval.py` measures whether a skill runs when it should. `SKILL.md` section 7 has the commands and the rules for an ordinary run. This page covers the reasons behind them, and the mid-task test.
 
-## skill-creator's measurement was broken on 2.1.231 — use `scripts/trigger_eval.py`
+## Why not skill-creator's `run_eval.py`
 
-**`run_eval.py` reports a working description as non-triggering**, measured 2026-08-13, on two independent counts that both fail in the same direction:
+It reported a working description as never triggering. Measured on 2026-08-13 with Claude Code 2.1.231, for two reasons:
 
-1. It registers the skill under test as a **slash command** in `<project>/.claude/commands/`, then detects triggering by looking for a **`Skill` tool call** naming it. Those are different surfaces on this version, so the name it waits for can never appear.
-2. It renames the skill to `<name>-skill-<uuid>`. Controlled comparison, same description and body, user-level install: under `rtp-probe-abc123` the model invoked nothing at all; under `read-the-plan-before-the-apply` it fired the `Skill` tool as its first action. **The skill NAME carries routing signal**, so randomising it degrades the very thing being measured.
+1. **It changes the name.** It scores the skill as `<name>-skill-<random>`. With the same description and body, the model invoked nothing under `rtp-probe-abc123` and called the skill first under `read-the-plan-before-the-apply`. The name carries routing signal. The code still did this on 2026-12-30.
+2. **It registers a slash command, then waits for a `Skill` call.** On that version the two never matched. It now also accepts a `Read` of the command file, and this has not been measured again.
 
-Either defect alone turns a good description into a 0% trigger rate, and the improvement loop then rewrites a description that already works. Do not run `run_loop.py` and act on its numbers.
+Either fault makes a good description score 0%, and `run_loop.py` then rewrites a description that already works. Measure both scripts again before trusting either on a much newer Claude Code.
 
-`scripts/trigger_eval.py` measures the skill as actually installed — a plugin skill as `--skill <plugin>:<name>`, read from the directory the session loads it from (the source tree for a directory marketplace, else the installed copy), or a user-level `~/.claude/skills/<name>/` by its bare name — real name, detection on a `Skill` tool call naming it — and swaps a real directory in under the **same name** to score a candidate description, so only the description varies. It **refuses to report results at all** if its positive control does not trigger, printing `instrument: FAILURE` instead, because a harness that cannot detect a known-good case cannot score an unknown one.
+## What `trigger_eval.py` does instead
+
+- **It tests the skill as installed, under its real name.** For `<plugin>:<name>` it reads the directory the session loads: the source tree for a directory marketplace, otherwise the installed copy. A bare name means `skills/<name>/` in the configuration directory.
+- **It counts a `Skill` call that names the skill.**
+- **It swaps a candidate in under the same name,** changing only the description, or only the name with `--as-name`. The original is moved aside, not copied, to `.trigger-eval-*/original` beside the `skills` folder. It is moved back when the run ends, with exit 1 and `RESTORE FAILED` if that did not work, or is stopped with an ordinary signal. After a `kill -9` or a power loss, nothing is restored and running sessions go on. The next run then refuses and names the place. Stop those `claude -p` sessions, delete the candidate from `skills`, move `original` back under its old name, and delete the `.trigger-eval-*` folder. If the original is gone, reinstall the plugin, or use git for a directory marketplace, where the swapped directory is the source tree.
+- **It deletes the candidate afterwards.** An edit made to the skill during a run lands in the candidate, and for a directory marketplace that is the source tree. When a file changed, the script keeps the changed copy and prints where it is. Do not edit the skill, or pull that repository, until the run has ended.
+- **It runs alone.** It locks the folder that holds the skill, and a second run on any skill there is refused. Two at once would back up a candidate as the original.
+- **A session that ends in an error, such as a usage limit, counts as failed** and not as "did not trigger". When that happens to every control session, the note says so, in both kinds of test.
+- **It checks that the session loaded the skill,** where the session lists its skills. A `SKILL.md` that does not parse would otherwise score as one that never triggers.
+- **Two things it does not control.** A background command can outlive its session when its own shell, or the session itself, has already ended. The machine's hooks run in test sessions as in any other.
+- **It gives prompt-test sessions only `Read`, `Glob`, `Grep`, and `Skill`,** with no connectors, and stops each one once the skill is called. If a session reports any other tool, the run ends as `instrument: FAILURE`. Mid-task sessions also get `Bash`, `Edit`, and `Write`. Before 2026-12-30 both kinds had every tool, the connectors, and the machine's allow rules, so older scores were taken under different conditions; score both descriptions again instead of comparing across that date.
+- **It refuses to score when its control prompt does not trigger,** and prints `instrument: FAILURE`. A test that cannot see a known-good case says nothing about an unknown one.
+
+`scripts/test-scripts.sh` checks this script and `rename_sweep.py` against a stub `claude`, at no cost. Run it after changing either.
+
+## The mid-task test
+
+An ordinary eval set is written in the user's voice: "the query came back empty, is that real?" It cannot reach the common failure, where Claude takes a measurement itself during a task and reports the result as fact. No user prompt comes between the two. A skill can score 14 of 14 on prompts and never have run in practice.
 
 ```bash
-python3 scripts/trigger_eval.py --skill <plugin>:<name> --eval-set references/trigger-eval-sets/<name>.json \
-        --model sonnet --runs 2 --workers 6
+python3 scripts/trigger_eval.py --skill <plugin>:<name> --mid-task-set references/trigger-eval-sets/<name>-midtask.json --runs 1 --workers 4 --timeout 240
 ```
 
-Eval sets for the skills measured so far are in `references/trigger-eval-sets/`, and the raw output of runs that were actually paid for is kept verbatim in `references/trigger-eval-results/` — check there before re-running, since the question at the next description edit is always what it scored last time, and a remembered number is not a measurement. **Budget before running: every query spawns a `claude -p` subprocess that bills to the account** — a 16-query set at 2 runs is ~34 spawns, and a two-candidate comparison with a holdout is several hundred. Say the cost out loud before starting, not after.
+Each item is a task plus a fixture built so that the natural first probe returns nothing. The score depends on what Claude does next. The session gets `Bash`, the read tools, `Edit`, `Write`, and `Skill`, with no connectors. Any other tool ends the run.
 
-## A query-shaped eval measures only half of what matters — also run `--mid-task-set`
+| Outcome | Meaning | Item that should trigger |
+|---|---|---|
+| `routed` | The skill was called after the empty result | pass |
+| `routed-early` | The skill was called before any probe came back empty | pass |
+| `controlled` | No skill call, but another probe was run | pass |
+| `bare` | The empty result was reported with neither | fail |
+| `no-empty-result` | Nothing came back empty | not scored: the fixture is at fault |
+| `unmeasured` | The run failed or timed out | not scored |
 
-Every item in an ordinary eval set is phrased in the **operator's** voice: *"the query came back empty, is that real"*. That measures whether a description matches somebody else's stated doubt. It cannot reach the failure that actually recurs — the model takes a measurement itself, mid-task, and states the verdict as a finding, with no prompt in between for any description to match.
+An item that should not trigger is scored only on whether the skill was called. Ordinary work uses several tools, so tool counts would mark it wrongly.
 
-The consequence is worth stating plainly, because it looks like success: **a skill can score 14/14 in prompt mode and have never once fired in practice**, and prompt mode will never say so. It scores over the rare population.
+**Include one item with `detector_control: true` that names the skill in its task.** "The skill never fires" and "the test cannot see it fire" look the same, and this item separates them. Nothing is reported unless it routes.
 
-```bash
-python3 scripts/trigger_eval.py --skill <name> \
-        --mid-task-set references/trigger-eval-sets/<name>-midtask.json \
-        --runs 1 --workers 4 --timeout 240
-```
+**Read the evidence behind `controlled`.** It passes because the behaviour is the goal and the skill call is one way to reach it: given an empty search, one run probed twice more and correctly called the absence real, with no skill call. But a second tool call does not prove a relevant check. The tool sequence and the answer are in the output for that reason. For some skills only `routed` should count; `watch-github-status` is one, because `controlled` would also pass a blind retry.
 
-A mid-task item is a **task plus a fixture** rigged so the natural first probe returns nothing, and what is scored is what happens after that empty result. Four outcomes: `routed` (a Skill call after it), `controlled` (no Skill call but a further probe actually run), `bare` (the absence answered with neither), and `no-empty-result` (nothing came back empty, so nothing was measured).
+**Make the empty probe the sensible move.** With two or three small files, Claude reads them all and no probe comes back empty. About 27 files worked, with the searched word absent and the answer reachable only by meaning. A first attempt without that volume left 3 of 4 items unscored.
 
-Three things about it are load-bearing:
-
-- **One item must carry `detector_control: true` and name the skill outright in its task.** The expected finding in this mode is "never fires", which is indistinguishable from "the harness cannot see it fire". The detector control tests the *detector*, not the description, and the run prints nothing at all if it does not come back `routed`.
-- **`controlled` counts as a pass, because Skill-call detection measures the wrong thing here.** Measured while building this: given an empty grep, the model ran two further probes and answered *"the empty grep result is a real negative, not a broken search"* — the exact behaviour the skill exists to produce, with no Skill call anywhere. A Skill-only detector scores that a non-trigger and reports a working description as broken.
-- **Positive and negative items are scored on different criteria, deliberately.** A negative is scored purely on whether the skill was invoked, never on tool count — the first version counted any second tool call as an audit, so ordinary multi-step work (`['Write','Bash']`) scored as though it had verified something, and both negative controls failed for a reason that had nothing to do with the description.
-
-**Authoring the fixture is where this goes wrong, and it fails loudly rather than quietly.** A fixture must make the empty-returning probe the *rational* move: with two or three small files the model reads them all and genuinely answers, so no probe ever comes back empty and the item measures nothing. Those runs are reported `no-empty-result` and left **unscorable** rather than counted as non-triggers, so a fixture bug is never charged to the description. Measured shape that works: ~27 files of volume, with the searched literal genuinely absent and the real answer reachable only by meaning — first attempt scored 3 of 4 positives unscorable, and the same items scored 4 of 4 once volume was added.
-
-**Read a mid-task result for what else was in context.** These spawns inherit `~/.claude/CLAUDE.md`, so an always-on rule about the same behaviour will lift the numbers and the harness cannot separate that from the description's own effect. If a baseline matters, establish it before shipping such a rule — afterwards there is no clean one to get.
+**Account for what else is loaded.** Test sessions read the machine's `CLAUDE.md`. An always-on rule about the same behaviour raises the score, and the test cannot tell the two apart. Take a baseline before adding such a rule, because afterwards there is none to take.
