@@ -102,7 +102,7 @@ MC_SKILLS_REPO=<skills clone> "$S/apply.sh" --promote <name> --to skills|config 
 - **No script here may start `claude`,** not even `claude --version`. They run from session hooks.
 - **The repository list** comes from `$MC_REPOS_DIR`, else `REPOS_DIR` in `skill-config.env`, else `~/Documents/repos`.
 
-After changing a script, run its test: `test-apply.sh`, `test-autosave.sh`, `test-marketplaces.sh`, or `test-restore.sh`. This repo runs no CI.
+After changing a script, run its test: `test-apply.sh`, `test-autosave.sh`, `test-marketplaces.sh`, or `test-restore.sh` (which also covers `install.sh`). This repo runs no CI.
 
 ## 6. Write instructions for another machine
 

@@ -259,3 +259,38 @@ mc_publish() { # <repo> <host>
     || git -C "$repo" merge --abort >/dev/null 2>&1
   return 0
 }
+
+# --- replacing a file somebody else wrote ---------------------------------------------------
+# Used wherever a script here overwrites a file in the config directory. The order is always:
+# mc_back_up, then mc_put, and mc_drop_backup if that failed.
+MC_BAK=""
+mc_mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null; }
+mc_back_up() { # <file> — keep a copy beside it as $MC_BAK, never on top of an earlier one
+  local base n=0
+  base="$1.bak.$(date +%Y%m%d%H%M%S)"; MC_BAK="$base"
+  while [ -e "$MC_BAK" ]; do n=$((n+1)); MC_BAK="$base-$n"; done
+  cp "$1" "$MC_BAK" || { rm -f "$MC_BAK"; MC_BAK=""; return 1; }
+}
+# The file that a backup was made for is still whole, so the backup holds nothing new. Without
+# this, a write that keeps failing would leave one more every time.
+mc_drop_backup() { [ -z "$MC_BAK" ] || rm -f "$MC_BAK"; MC_BAK=""; }
+mc_put() { # <file> [<mode-from>] — replace it with stdin, whole or not at all
+  # It keeps its own mode, or takes that of <mode-from>. Written beside the file and renamed over
+  # it. A symlink stays: its target is replaced. A second hard link keeps the old text.
+  local f="$1" from="${2:-}" l tmp mode="" ok=1
+  while [ -L "$f" ]; do
+    l="$(readlink "$f")" || return 1
+    case "$l" in /*) f="$l" ;; *) f="$(dirname "$f")/$l" ;; esac
+  done
+  tmp="$f.tmp.$$"
+  [ -z "$from" ] && [ -e "$f" ] && from="$f"
+  if [ -n "$from" ]; then
+    mode="$(mc_mode "$from")"
+    [ -n "$mode" ] || return 1
+    ( umask 077; cat > "$tmp" ) && chmod "$mode" "$tmp" || ok=0
+  else
+    cat > "$tmp" || ok=0
+  fi
+  [ "$ok" -eq 1 ] && { mv -f "$tmp" "$f" || ok=0; }
+  [ "$ok" -eq 1 ] || { rm -f "$tmp"; return 1; }
+}

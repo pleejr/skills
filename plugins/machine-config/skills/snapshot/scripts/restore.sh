@@ -66,6 +66,33 @@ if ! has_snapshot "$src_host"; then
   exit 1
 fi
 
+# Put one file back. An existing one is backed up first, and is left alone if that fails: it may
+# be the only copy of what it holds. One file that fails does not stop the others, and is listed
+# again at the end, because the lines after this loop push it off the screen.
+failed=""
+restore_one() { # <snapshot file> <path under the config dir> [<mode-from>]
+  local from="$1" rel="$2" dst="$CFG/$2" what="(new)"
+  MC_BAK=""
+  if [ -f "$dst" ]; then
+    if cmp -s "$from" "$dst"; then echo "  $rel (identical, skipped)"; return 0; fi
+    what="(overwrites existing — backup kept)"
+  fi
+  if [ "$dry" -eq 1 ]; then echo "  $rel $what"; return 0; fi
+  if [ -f "$dst" ] && ! mc_back_up "$dst"; then
+    echo "  $rel NOT RESTORED — the file here could not be backed up, so it was left as it was" >&2
+    failed="$failed  $rel
+"; return 0
+  fi
+  if mkdir -p "$(dirname "$dst")" && mc_put "$dst" ${3:+"$3"} < "$from"; then
+    echo "  $rel $what"
+  else
+    mc_drop_backup
+    echo "  $rel NOT RESTORED — it could not be written" >&2
+    failed="$failed  $rel
+"
+  fi
+}
+
 mkdir -p "$CFG"
 echo "restore: $src_host -> $CFG$( [ "$dry" -eq 1 ] && echo ' (dry run)')"
 
@@ -75,36 +102,17 @@ for f in "$src"/*; do
 
   # Script directories (MC_DIRS) are walked file by file rather than replaced wholesale: a
   # restore only ever writes what the snapshot holds and never deletes local files it does not
-  # know about. cp -p keeps the executable bit — a hook restored non-executable fails on every
+  # know about. The mode comes from the snapshot — a hook restored non-executable fails on every
   # tool call, and the settings.json restored alongside would point straight at it.
   if [ -d "$f" ]; then
     while IFS= read -r sf; do
-      rel="${sf#"$src"/}"
-      if [ -f "$CFG/$rel" ] && ! diff -q "$sf" "$CFG/$rel" >/dev/null 2>&1; then
-        echo "  $rel (overwrites existing — backup kept)"
-        [ "$dry" -eq 0 ] && cp -p "$CFG/$rel" "$CFG/$rel.bak.$(date +%Y%m%d%H%M%S)"
-      elif [ -f "$CFG/$rel" ]; then
-        echo "  $rel (identical, skipped)"; continue
-      else
-        echo "  $rel (new)"
-      fi
-      if [ "$dry" -eq 0 ]; then
-        mkdir -p "$CFG/$(dirname "$rel")"
-        cp -p "$sf" "$CFG/$rel"
-      fi
+      restore_one "$sf" "${sf#"$src"/}" "$sf"
     done < <(find "$f" -type f 2>/dev/null)
     continue
   fi
 
-  if [ -f "$CFG/$b" ] && ! diff -q "$f" "$CFG/$b" >/dev/null 2>&1; then
-    echo "  $b (overwrites existing — backup kept)"
-    [ "$dry" -eq 0 ] && cp "$CFG/$b" "$CFG/$b.bak.$(date +%Y%m%d%H%M%S)"
-  elif [ -f "$CFG/$b" ]; then
-    echo "  $b (identical, skipped)"; continue
-  else
-    echo "  $b (new)"
-  fi
-  [ "$dry" -eq 0 ] && cp "$f" "$CFG/$b"
+  # A top-level file that is already here keeps its own mode, such as a private settings.json.
+  if [ -f "$CFG/$b" ]; then restore_one "$f" "$b"; else restore_one "$f" "$b" "$f"; fi
 done
 
 # Paths inside a restored settings.json are absolute and assume $HOME matched. On a machine
@@ -158,3 +166,9 @@ Still manual — a script cannot do these, and the restore is not done until the
   6. Recreate secret files (chmod 600) — never restored from git by design
   7. git submodule update --init --recursive  in any clone that carries submodules
 EOF
+
+if [ -n "$failed" ]; then
+  printf '\nrestore: NOT COMPLETE — these files were not restored (the reasons are above):\n%s' "$failed" >&2
+  echo "Fix the cause, such as a full disk or a folder that cannot be written, and run it again." >&2
+  exit 4
+fi

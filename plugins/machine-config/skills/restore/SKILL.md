@@ -1,7 +1,7 @@
 ---
 name: restore
 description: This skill should be used to rebuild a machine's Claude Code configuration from a snapshot — a lost or replaced laptop, a fresh machine — and to read a machine back after any change to its wiring (a plugin update, a marketplace add, a relink, an engine adoption), because those tools report success over whatever they cannot see. Restores the saved config, points local marketplaces at their remotes, prints the steps only a person can do (SSH keys, gh auth, /login, MCP sign-in) and the clone commands, and ends by asking each wired component whether it works. Triggers: "I lost my laptop", "set up my new machine", "restore my Claude Code setup", "rebuild this machine's config", "cold start on a replacement", "did the restore actually work", "verify my config after the plugin update", "every skill loads twice after the update". Distinct from `snapshot` (saves and shares config FROM this machine) and from the plugin marketplace (which installs the skills). NOT a dotfiles manager, and NOT for restoring another boundary's snapshot onto this machine.
-version: 2.0.0
+version: 2.0.1
 summary: Rebuild a machine's Claude Code config from its snapshot, list what only a person can do, then ask each wired component whether it works — and read a machine back after any other change to its wiring.
 ---
 
@@ -38,7 +38,7 @@ S="${CLAUDE_SKILL_DIR}/../snapshot/scripts"
 
 What the restore does along the way:
 
-- **It keeps a dated backup** of each file it overwrites, and never deletes one it does not know.
+- **It keeps a dated backup** of each file it overwrites, and never deletes one it does not know. **Exit 4 means that some files were not restored,** because the backup or the write failed. It lists them last. Fix the cause and run it again.
 - **It warns about most paths in `settings.json` that name another home directory,** though not in `--dry-run`, and not for a path inside a longer command. `verify.sh` does not find them all either. Look for them yourself, and fix each line that names another home, or the hooks point at nothing: `cd "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" && grep -rnE '/(Users|home)/' settings.json skill-config.env skill-sources skill-state CLAUDE.md bin hooks 2>/dev/null`. A wrong `REPOS_DIR` in `skill-config.env` makes the next save record no repositories.
 - **It points local marketplaces at their remotes,** with `autoUpdate` on. To do only that, run `"$S/remote-marketplaces.sh"`, with `--check` or `--dry-run` to look first. A `directory` marketplace runs whatever one checkout happens to hold. To keep one local, set `MC_KEEP_DIRECTORY_MARKETPLACES=1`. For development, use `claude --plugin-dir`.
 

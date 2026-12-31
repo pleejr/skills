@@ -163,40 +163,11 @@ mc_forget() { # <name> — drop this name's row
   awk -v n="$1" '$2 != n' "$manifest" > "$tmp" 2>/dev/null && mv -f "$tmp" "$manifest"
 }
 
-# Every overwrite and removal on this machine goes through these (--promote writes to a store,
-# where git keeps the old text). One that cannot be done is reported as not done: "could not ..."
-# on stderr, the old file untouched, and exit 4 at the end.
+# Every overwrite and removal on this machine goes through mc_back_up and mc_put in lib.sh
+# (--promote writes to a store, where git keeps the old text). One that cannot be done is
+# reported as not done: "could not ..." on stderr, the old file untouched, and exit 4 at the end.
 failed=0
 could_not() { echo "apply: could not $1; left as it was" >&2; failed=1; }
-bak=""
-back_up() { # <file> — keep a copy beside it as $bak, never on top of an earlier one
-  local base n=0
-  base="$1.bak.$(date +%Y%m%d%H%M%S)"; bak="$base"
-  while [ -e "$bak" ]; do n=$((n+1)); bak="$base-$n"; done
-  cp "$1" "$bak" || { rm -f "$bak"; bak=""; return 1; }
-}
-# The file that a backup was made for is still whole, so the backup holds nothing new. Without
-# this, a write that keeps failing would leave one more at every session start.
-drop_backup() { [ -z "$bak" ] || rm -f "$bak"; bak=""; }
-put() { # <file> — replace it with stdin, whole or not at all, keeping its mode
-  # Written beside the file and renamed over it. A symlink stays: its target is replaced. A
-  # second hard link to the file keeps the old text.
-  local f="$1" l tmp mode="" ok=1
-  while [ -L "$f" ]; do
-    l="$(readlink "$f")" || return 1
-    case "$l" in /*) f="$l" ;; *) f="$(dirname "$f")/$l" ;; esac
-  done
-  tmp="$f.tmp.$$"
-  if [ -e "$f" ]; then
-    mode="$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f" 2>/dev/null)"
-    [ -n "$mode" ] || return 1
-    ( umask 077; cat > "$tmp" ) && chmod "$mode" "$tmp" || ok=0
-  else
-    cat > "$tmp" || ok=0
-  fi
-  [ "$ok" -eq 1 ] && { mv -f "$tmp" "$f" || ok=0; }
-  [ "$ok" -eq 1 ] || { rm -f "$tmp"; return 1; }
-}
 
 # The stores, most-local first, and the paths within them.
 styles_dirs="$(mc_styles_dirs "$repo")"
@@ -364,8 +335,8 @@ if [ -n "$repo" ] && [ "$do_settings" -eq 1 ]; then
     jq -n --argjson cur "$(jq . "$settings")" --argjson sh "$safe_shared" \
       '$sh | to_entries[] | select(.value != ($cur[.key])) | "  \(.key): \($cur[.key] // "unset") -> \(.value)"' -r
     if [ "$check_only" -eq 0 ]; then
-      if ! back_up "$settings"; then could_not "back up $settings"
-      elif ! printf '%s\n' "$merged" | put "$settings"; then drop_backup; could_not "write $settings"
+      if ! mc_back_up "$settings"; then could_not "back up $settings"
+      elif ! printf '%s\n' "$merged" | mc_put "$settings"; then mc_drop_backup; could_not "write $settings"
       else echo "apply: merged shared prefs into $settings (backup alongside)"
       fi
     fi
@@ -433,7 +404,7 @@ while IFS="$(printf '\t')" read -r name src; do
     drift=1
     echo "apply: output style '$name' -> not installed here"
     if [ "$check_only" -eq 0 ]; then
-      { mkdir -p "$styles_dst" && put "$dst" < "$src"; } || { could_not "write $dst"; continue; }
+      { mkdir -p "$styles_dst" && mc_put "$dst" < "$src"; } || { could_not "write $dst"; continue; }
       mc_record "$name" "$src_sum"
       echo "apply: installed $dst"
     fi
@@ -468,8 +439,8 @@ while IFS="$(printf '\t')" read -r name src; do
     drift=1
     echo "apply: output style '$name' -> shared copy updated"
     if [ "$check_only" -eq 0 ]; then
-      back_up "$dst" || { could_not "back up $dst"; continue; }
-      put "$dst" < "$src" || { drop_backup; could_not "write $dst"; continue; }
+      mc_back_up "$dst" || { could_not "back up $dst"; continue; }
+      mc_put "$dst" < "$src" || { mc_drop_backup; could_not "write $dst"; continue; }
       mc_record "$name" "$src_sum"
       echo "apply: updated $dst (backup alongside)"
     fi
@@ -480,8 +451,8 @@ while IFS="$(printf '\t')" read -r name src; do
   # style that predates the shared one under the same name. Never overwritten on its own.
   drift=1
   if [ "$force" -eq 1 ]; then
-    back_up "$dst" || { could_not "back up $dst"; continue; }
-    put "$dst" < "$src" || { drop_backup; could_not "write $dst"; continue; }
+    mc_back_up "$dst" || { could_not "back up $dst"; continue; }
+    mc_put "$dst" < "$src" || { mc_drop_backup; could_not "write $dst"; continue; }
     mc_record "$name" "$src_sum"
     echo "apply: FORCED output style '$name' over a local copy this machine did not install (backup alongside)"
   else
@@ -525,12 +496,12 @@ if [ -n "$plugin_dir" ] && [ -f "$manifest" ] && [ -d "$styles_dst" ]; then
     else
       # Installed and unedited is not the same as "the plugin has this text": after a promote
       # that was undone in the store, this copy is the only one. Keep it when they differ.
-      kept=""; bak=""
+      kept=""; MC_BAK=""
       if ! cmp -s "$dst" "$plugin_dir/$name"; then
-        back_up "$dst" || { could_not "back up $dst"; continue; }
+        mc_back_up "$dst" || { could_not "back up $dst"; continue; }
         kept=" (its text differed; backup alongside)"
       fi
-      rm -f "$dst" || { drop_backup; could_not "remove $dst"; continue; }
+      rm -f "$dst" || { mc_drop_backup; could_not "remove $dst"; continue; }
       mc_forget "$name"
       echo "apply: removed $dst — the $MC_STYLES_PLUGIN plugin ships it as '$new_name'$kept"
     fi
