@@ -31,7 +31,7 @@ echo "$@" > "$SNAP.args"
 [ -n "${NOINIT:-}" ] || printf '{"type":"system","subtype":"init","tools":[%s]%s}\n' "${TOOLS:-\"Read\",\"Skill\"}" "${LOADED:+,\"skills\":[\"$LOADED\"]}"
 [ -n "${ONLYRESULT:-}" ] && { echo '{"type":"result"}'; exit; }
 [ -n "${TOOLS:-}" ] && { sleep 1; touch "$SNAP.acted"; }
-[ -n "${HANGLATE:-}" ] && [ "$2" != q0 ] && { sleep 2; touch "$SNAP.late"; }
+[ -n "${HANGLATE:-}" ] && [ "$2" != q0 ] && { sleep 2; date +%s > "$SNAP.late"; }
 case "$*${LIMITED:-}" in *LIMIT*) echo '{"type":"result","subtype":"success","is_error":true}'; exit;; esac
 printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"%s"}}]}}\n' "$ROUTED"
 [ -n "${LINGER:-}" ] && { sleep 1; touch "$SNAP.acted"; }
@@ -85,8 +85,8 @@ python3 -c 'import json; print(json.dumps([{"query": f"q{i}", "should_trigger": 
 for try in 1 2 3; do for gap in 0 0.1; do for at in 0.3 1; do
   rm -f "$SNAP" "$SNAP".*; ( exec env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED=demo-skill HANGLATE=1 TRIGGER_EVAL_TEST_GAP=$gap \
     python3 "$HERE/trigger_eval.py" --skill demo-skill --eval-set "$T/many.json" --runs 2 --workers 8 --description MANY ) >/dev/null 2>&1 & pid=$!
-  for _ in $(seq 50); do [ -s "$SNAP" ] && break; sleep 0.05; done; sleep "$at"; kill -TERM "$pid"; wait "$pid" 2>/dev/null
-  sleep 2.5; [ -e "$SNAP.late" ] && echo "$gap/$at" >> "$T/survivors"; cmp -s "$SKILL" "$T/original" || echo "$gap/$at" >> "$T/lost"
+  for _ in $(seq 50); do [ -s "$SNAP" ] && break; sleep 0.05; done; sleep "$at"; kill -TERM "$pid"; wait "$pid" 2>/dev/null; gone="$(date +%s)"
+  sleep 2.5; [ "$(cat "$SNAP.late" 2>/dev/null || echo 0)" -gt "$gone" ] && echo "$gap/$at" >> "$T/survivors"; cmp -s "$SKILL" "$T/original" || echo "$gap/$at" >> "$T/lost"
 done; done; done
 [ ! -e "$T/survivors" ] && ok "a run killed while sessions start leaves none behind" || bad "sessions outlived the kill at gap/time: $(tr '\n' ' ' < "$T/survivors")"
 [ ! -e "$T/lost" ] && ok "and the skill is restored each time" || bad "skill lost at $(tr '\n' ' ' < "$T/lost")"
@@ -134,6 +134,31 @@ mv "$T/cfg/.trigger-eval-old/original" "$T/cfg/skills/demo-skill"; rmdir "$T/cfg
 DURING='echo mine > skills/demo-skill/added'; out="$(ev --description EDITED 2>&1 >/dev/null)"; code=$?; DURING=""
 case "$out" in *"were changed during the run"*) true;; *) false;; esac && [ "$code" = 0 ] && cmp -s "$SKILL" "$T/original" && [ "$(cat "$T"/cfg/.trigger-eval-*/used/added)" = mine ] \
   && ok "an edit made during a run is kept, and its place is named" || bad "an edit was lost: $out"; rm -rf "$T"/cfg/.trigger-eval-*
+DURING='mkdir -p skills/demo-skill/__pycache__; echo x > skills/demo-skill/__pycache__/a.pyc'; out="$(ev --description COMPILED 2>&1 >/dev/null)"; DURING=""
+[ -z "$out" ] && [ -z "$(ls -d "$T"/cfg/.trigger-eval-* 2>/dev/null)" ] && ok "compiled Python is not an edit" || bad "a compiled file was kept: $out"; rm -rf "$T"/cfg/.trigger-eval-*
+DURING='echo mine > skills/demo-skill/shut; chmod 000 skills/demo-skill/shut; mkfifo skills/demo-skill/pipe'; out="$(ev --description SHUT 2>&1 >/dev/null)"; code=$?; DURING=""
+case "$out" in *"were changed during the run"*) true;; *) false;; esac && [ "$code" = 0 ] && cmp -s "$SKILL" "$T/original" && [ -e "$(ls -d "$T"/cfg/.trigger-eval-*)/used/shut" ] \
+  && ok "a file that cannot be read does not stop the restore" || bad "an unreadable file broke the restore ($code): $out"; rm -rf "$T"/cfg/.trigger-eval-*
+cat > "$T/twice.py" <<'P'
+import os, signal, sys
+sys.path.insert(0, sys.argv.pop(1)); sys.dont_write_bytecode = True
+import trigger_eval as t
+real = t.contents
+def contents(folder):
+    if str(folder).endswith("used") and signal.getsignal(signal.SIGTERM) != signal.SIG_IGN:
+        os.kill(os.getpid(), signal.SIGTERM)
+    return real(folder)
+t.contents = contents
+t.main()
+P
+DURING='echo mine > skills/demo-skill/added'; out="$(env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED=demo-skill python3 "$T/twice.py" "$HERE" \
+  --skill demo-skill --eval-set "$T/set.json" --runs 1 --description TWICE 2>&1 >/dev/null)"; code=$?; DURING=""
+[ "$code" = 143 ] && cmp -s "$SKILL" "$T/original" && [ "$(cat "$T"/cfg/.trigger-eval-*/used/added)" = mine ] && ok "a signal during the cleanup loses no edit" || bad "a signal in the cleanup lost the edit ($code): $out"; rm -rf "$T"/cfg/.trigger-eval-*
+DURING='rm -rf .trigger-eval-*/original; echo mine >> skills/demo-skill/SKILL.md'; out="$(ev --description GONE 2>&1 >/dev/null)"; DURING=""
+cmp -s "$SKILL" "$T/original" && grep -q mine "$T"/cfg/.trigger-eval-*/used/SKILL.md && ok "an edit to SKILL.md is kept also when the original is gone" || bad "the edit was overwritten: $out"; rm -rf "$T"/cfg/.trigger-eval-*
+DURING='cp -R .trigger-eval-*/original skills/demo-skill'; ROUTED=new-demo; out="$(ev --as-name new-demo 2>&1 >/dev/null)"; code=$?; DURING=""; ROUTED=demo-skill
+[ "$code" = 0 ] && cmp -s "$SKILL" "$T/original" && [ -d "$(ls -d "$T"/cfg/.trigger-eval-*)/stray" ] && [ ! -e "$T/cfg/skills/new-demo" ] \
+  && ok "neither does the same skill put back there" || bad "a copy at the old name blocked the restore ($code): $out"; rm -rf "$T"/cfg/.trigger-eval-*
 DURING='mkdir -p skills/demo-skill; echo mine > skills/demo-skill/new'; ROUTED=new-demo; out="$(ev --as-name new-demo 2>&1 >/dev/null)"; code=$?; DURING=""; ROUTED=demo-skill
 [ "$code" = 0 ] && cmp -s "$SKILL" "$T/original" && [ "$(cat "$T"/cfg/.trigger-eval-*/stray/new)" = mine ] && [ ! -e "$T/cfg/skills/new-demo" ] \
   && ok "a folder made at the old name does not block the restore, and is kept" || bad "a new folder blocked the restore: $out"; rm -rf "$T"/cfg/.trigger-eval-*

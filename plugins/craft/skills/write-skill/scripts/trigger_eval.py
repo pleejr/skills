@@ -476,7 +476,8 @@ def contents(folder):
         for name in files:
             path = pathlib.Path(root, name)
             if "__pycache__" not in path.parts:
-                found[str(path.relative_to(folder))] = os.readlink(path) if path.is_symlink() else path.read_bytes()
+                found[str(path.relative_to(folder))] = (os.readlink(path) if path.is_symlink() else
+                                                        path.read_bytes() if path.is_file() else "not a file")
     return found
 
 
@@ -546,29 +547,42 @@ def main():
     hold = work = original = None
     swapping = False
     made_with = {}   # the candidate's files as they were installed
-    keep = []        # what the run must not delete
 
     def put_back():
-        if swapping and staged != live and os.path.lexists(live) and not same():
+        if staged != live and os.path.lexists(live) and (os.path.lexists(original) or not same()):
             os.rename(live, hold / "stray")  # something made a new folder at the old name
-            keep.append(f"a folder that appeared at {live} during the run is now {hold / 'stray'}")
         if os.path.lexists(original):
             if os.path.lexists(staged):
                 os.rename(staged, hold / "used")
-                if contents(hold / "used") != made_with:
-                    keep.append(f"files of the skill were changed during the run; the changed copy is {hold / 'used'}")
             os.rename(original, live)
         elif swapping and not same():
             # The original is gone. The candidate differs from it in SKILL.md only.
             if staged != live and os.path.lexists(staged):
                 os.rename(staged, live)
             live.mkdir(exist_ok=True)
+            if os.path.lexists(live / "SKILL.md"):
+                (hold / "used").mkdir(exist_ok=True)
+                os.rename(live / "SKILL.md", hold / "used" / "SKILL.md")
             (live / "SKILL.md").write_bytes(raw)
             print(f"trigger_eval: the installed skill had been removed; made {live} again from the "
                   "candidate's files", file=sys.stderr)
 
     def same():
         return (live / "SKILL.md").is_file() and (live / "SKILL.md").read_bytes() == raw
+
+    def kept():
+        """What the run must not delete, read from the disk, since a signal can start the cleanup again."""
+        notes, used = [], hold / "used"
+        if os.path.lexists(hold / "stray"):
+            notes.append(f"a folder that appeared at {live} during the run is now {hold / 'stray'}")
+        try:
+            # When the original was lost, only SKILL.md is here. The other files are back in place.
+            changed = os.path.lexists(used) and any(made_with.get(k) != v for k, v in contents(used).items())
+        except OSError:
+            changed = True
+        if changed:
+            notes.append(f"files of the skill were changed during the run; the changed copy is {used}")
+        return notes
 
     def cleanup():
         """Put the installed skill back, and trust it only once its SKILL.md is the old one."""
@@ -579,11 +593,12 @@ def main():
                 trouble = "" if same() else "its SKILL.md is not the old one"
             except OSError as e:
                 trouble = str(e)
+            notes = kept()  # only now: a file that cannot be read must not stop the restore
             if trouble:
                 print(f"trigger_eval: RESTORE FAILED for {live}: {trouble}. Look in {hold}", file=sys.stderr)
-            elif not keep:
+            elif not notes:
                 discard(hold)
-            for note in keep:
+            for note in notes:
                 print(f"trigger_eval: {note}", file=sys.stderr)
         if work:
             discard(work)
