@@ -70,6 +70,18 @@ def walk(path, before, after):
         yield path, before, after
 
 
+def named(path, change):
+    """A path to an attribute, without the steps that are a value: an element of a set can be one."""
+    marks, steps = [change.get("before_sensitive"), change.get("after_sensitive")], []
+    for step in path:
+        shown = isinstance(step, (str, int)) and True not in marks
+        steps.append(str(step) if shown else "<element>")
+        marks = [True if m is True else m.get(step) if isinstance(m, dict) and isinstance(step, str)
+                 else m[step] if isinstance(m, list) and type(step) is int and step < len(m) else None
+                 for m in marks]
+    return ".".join(steps)
+
+
 def show_update(change):
     before, after = dict(flat(change.get("before"))), dict(flat(change.get("after")))
     secret = [p for side in ("before_sensitive", "after_sensitive")
@@ -122,6 +134,7 @@ def main():
             isinstance(rc, dict) and "address" in rc and isinstance(rc.get("change"), dict)
             and isinstance(rc["change"].get("actions"), list)
             and all(isinstance(a, str) for a in rc["change"]["actions"])
+            and isinstance(rc["change"].get("replace_paths") or [], list)
             and all(isinstance(p, list) for p in rc["change"].get("replace_paths") or [])
             for rc in listed):
         print("read-plan: an entry in resource_changes has no address or change", file=sys.stderr)
@@ -133,7 +146,7 @@ def main():
         mark = " (import)" if rc["change"].get("importing") else ""
         print(f"  {'+'.join(rc['change']['actions'])}  {rc['address']}{mark}")
         for path in rc["change"].get("replace_paths") or []:
-            print(f"    replaced because of: {'.'.join(str(p) if isinstance(p, (str, int)) else '<element>' for p in path)}")
+            print(f"    replaced because of: {named(path, rc['change'])}")
     updates = [rc for rc in changes if rc["change"]["actions"] == ["update"]]
     if updates:
         print("\nattributes that move")

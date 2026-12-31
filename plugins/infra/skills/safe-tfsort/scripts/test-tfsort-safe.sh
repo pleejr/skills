@@ -52,6 +52,19 @@ check "a block comment at the top stays whole" '[ "$(sed -n 3p "$work/c.tf")" = 
 printf '%s\n' 'locals {' '  a = 1' '' '  b = 2' '}' 'variable "zebra" {' '}' '' 'variable "alpha" {' '}' >"$work/l.tf"
 run "$work/l.tf" >/dev/null
 check "another block at the top stays whole" '[ "$(sed -n 1,5p "$work/l.tf" | tr "\n" "|")" = "locals {|  a = 1||  b = 2|}|" ]'
+# Version 0.7.1 kept a comment that touches its block, and dropped one that stands apart.
+cat >"$work/attached-stub" <<'PY'
+#!/usr/bin/env python3
+import re, sys
+text = open(sys.argv[1]).read()
+found = re.findall(r'(?ms)^((?:#[^\n]*\n)*)((?:variable|output) "[^"]+" \{.*?^\}$)', text)
+open(sys.argv[1], "w").write("\n\n".join(c + b for c, b in sorted(found, key=lambda f: f[1])) + "\n")
+PY
+chmod +x "$work/attached-stub"
+printf '%s\n' '# --- network ---' '' 'variable "zeta" {' '}' '' '# --- compute ---' '' '# Alpha.' 'variable "alpha" {' '}' >"$work/s.tf"
+out="$(python3 "$here/tfsort_safe.py" --tfsort-bin "$work/attached-stub" "$work/s.tf")"
+check "a comment that stands apart is restored, still apart" '[[ $out == *restored* ]] && grep -A1 "compute" "$work/s.tf" | tail -1 | grep -q "^$"'
+
 # A brace in a heredoc ends the block early for a line-based parser. The stub reads the
 # heredoc, so the blocks it finds in the rebuilt file are not the same.
 cat >"$work/heredoc-stub" <<'PY'

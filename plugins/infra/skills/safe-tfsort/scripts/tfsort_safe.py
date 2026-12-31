@@ -172,7 +172,10 @@ def reconstruct(original, tfsort_out):
 
     for su in sorted_units:
         key = (su["kind"], su["name"])
-        lead = _strip_outer_blanks(lead_by_key.get(key, su["lead"]))
+        raw = lead_by_key.get(key, su["lead"])
+        lead = _strip_outer_blanks(raw)
+        if lead and raw[-1].strip() == "":
+            lead = lead + [""]  # a comment that stood apart from its block still does
         if out:
             out.append("")  # single blank line separator
         out.extend(lead)

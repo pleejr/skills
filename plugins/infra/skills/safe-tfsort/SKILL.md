@@ -41,7 +41,7 @@ It exits 0 when every file was handled, 1 when any was reverted or failed, and 2
 ## 3. When a file is reverted
 
 1. If the listed lines differ only in spacing, run `terraform fmt` on the file and try again.
-2. Otherwise tell the user which lines are at risk. Sort the file by hand, moving each block with its own comments, or leave it unsorted.
+2. Otherwise tell the user which lines are at risk. If none are listed, the cause is usually a brace in a heredoc or in a `/* */` comment. Sort the file by hand, moving each block with its own comments, or leave it unsorted.
 
 **Never run bare `tfsort` to get past a revert.** That loses exactly the lines it listed.
 
