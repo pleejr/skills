@@ -40,7 +40,7 @@ Each argument is `NAME:DIR`. The name is the address to send to: a lowercase let
 | `workspace` (default) | new workspaces | a large fleet, or unrelated work |
 
 - **Use directories the user already works in.** A peer in a folder that `claude` does not trust yet stops at the trust prompt and hears nothing. Trust covers a whole repository with its subfolders and worktrees, but not another repository nested inside it. The script warns first. Tell the user which prompts they will have to answer.
-- **Run `git status --short` in each directory first, and keep the output.** Changes already there are the user's, and later nothing else tells them apart.
+- **Run `git status --short --ignored=matching -uall` in each directory first, and keep the output.** Changes already there are the user's, and later nothing else tells them apart.
 - **Keep the default `auto` permission mode. Never start a peer with permissions bypassed.** Such a session holds incoming messages for a person to approve and returns no error, so the fleet looks healthy and hears nothing.
 - **If peers will change one repository, give each its own worktree.** See `references/herdr-rig.md`.
 
@@ -74,7 +74,7 @@ Send one message to each peer with `SendMessage`, by its bare name. Add the ` [r
 
 ## 4. Save the work before closing anything
 
-1. **For each peer that this fleet started, run `git status --short --ignored` and `git log` where it worked,** and do not go by its word. `git worktree list` shows whether it made a worktree of its own. Work left uncommitted is lost at the next `git checkout --` or `reset --hard`.
+1. **For each peer that this fleet started, run `git status --short --ignored=matching -uall` and `git log` where it worked,** and do not go by its word. `git worktree list` shows whether it made a worktree of its own. Work left uncommitted is lost at the next `git checkout --` or `reset --hard`.
    - **If anything the peer changed is uncommitted, have the peer commit it, or commit it yourself, before any teardown.** A report on an ignored path has to be copied or added by force.
    - **Leave alone what it did not change.** In a checkout the user works in, that is their unfinished work. **Ask before committing a file that already had changes when the fleet started.**
    - Outside a repository, check that the files exist.
