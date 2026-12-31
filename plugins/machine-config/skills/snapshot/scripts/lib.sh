@@ -264,7 +264,7 @@ mc_publish() { # <repo> <host>
 # Used wherever a script here overwrites a file in the config directory. The order is always:
 # mc_back_up, then mc_put, and mc_drop_backup if that failed.
 MC_BAK=""
-mc_mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null; }
+mc_mode() { stat -L -c %a "$1" 2>/dev/null || stat -L -f %Lp "$1" 2>/dev/null; }
 mc_back_up() { # <file> — keep a copy beside it as $MC_BAK, never on top of an earlier one
   local base n=0
   base="$1.bak.$(date +%Y%m%d%H%M%S)"; MC_BAK="$base"

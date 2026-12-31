@@ -60,7 +60,11 @@ if [ "$remove" -eq 1 ]; then
   # skills/machine-config symlink, so its command names a different path to the same script.
   new="$(jq --arg c "$cmd" '
     if (.hooks.SessionEnd? | type) == "array" then
-      .hooks.SessionEnd |= (map(.hooks |= map(select(.command != $c and ((.command // "") | endswith("/machine-config/scripts/autosave.sh") | not)))) | map(select((.hooks|length) > 0)))
+      .hooks.SessionEnd |= map(
+        if (.hooks? | type) == "array" then
+          .hooks |= map(select(.command != $c and ((.command // "") | endswith("/machine-config/scripts/autosave.sh") | not)))
+          | select((.hooks | length) > 0)
+        else . end)
     else . end' "$settings")" || cannot_edit
   [ "$new" = "$(jq . "$settings")" ] && new=""
 else

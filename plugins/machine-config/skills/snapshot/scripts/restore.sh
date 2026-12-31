@@ -128,7 +128,10 @@ fi
 # and afterwards from whatever that checkout happens to hold. Point it at its remote instead;
 # on a dry run, show the rewrite against the snapshot's copy without writing it.
 echo
-if [ "$dry" -eq 1 ]; then
+if printf '%s' "$failed" | grep -x '  settings.json' >/dev/null; then
+  # The file here was left as it was, with no backup. It stays that way.
+  echo "restore: plugin marketplaces not checked, because settings.json was not restored" >&2
+elif [ "$dry" -eq 1 ]; then
   CLAUDE_CONFIG_DIR="$src" "$here/remote-marketplaces.sh" --repos "$src/repos.txt" --dry-run
 else
   "$here/remote-marketplaces.sh" --repos "$src/repos.txt"

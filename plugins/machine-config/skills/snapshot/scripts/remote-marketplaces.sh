@@ -46,7 +46,7 @@ done
 command -v python3 >/dev/null 2>&1 || { echo "remote-marketplaces: python3 not found; skipped" >&2; exit 0; }
 
 python3 - "$CFG" "$repos" "$mode" <<'PY'
-import json, os, re, subprocess, sys
+import json, os, re, shutil, subprocess, sys
 cfg, repos, mode = sys.argv[1], sys.argv[2], sys.argv[3]
 sp = os.path.join(cfg, "settings.json")
 kp = os.path.join(cfg, "plugins", "known_marketplaces.json")
@@ -98,7 +98,16 @@ if mode == "check": sys.exit(1)
 if mode == "dry": sys.exit(0)
 
 def dump(p, obj):
-    with open(p, "w") as f: f.write(json.dumps(obj, indent=2, ensure_ascii=False) + "\n")
+    # Beside the file and renamed over it, so that a full disk cannot leave it cut off.
+    p = os.path.realpath(p); tmp = f"{p}.tmp.{os.getpid()}"
+    try:
+        with open(tmp, "w") as f: f.write(json.dumps(obj, indent=2, ensure_ascii=False) + "\n")
+        shutil.copymode(p, tmp)
+        os.replace(tmp, p)
+    except OSError as e:
+        try: os.remove(tmp)
+        except OSError: pass
+        sys.exit(f"remote-marketplaces: could not write {p}: {e}")
 
 for name, new in changes.items():
     settings["extraKnownMarketplaces"][name]["source"] = new

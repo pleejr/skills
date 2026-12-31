@@ -43,6 +43,19 @@ check "no backup, no overwrite"                     'grep -q mine "$C/settings.j
 check "and it exits 4 and lists all three"          '[ "$code" = 4 ] && [ "$(sed -n "/NOT COMPLETE/,\$p" <<<"$out" | grep -c "^  ")" = 3 ]'
 check "and never says that a backup was kept"       '! grep -q "backup kept" <<<"$out"'
 check "and still prints the manual checklist"       'grep -q "gh auth login" <<<"$out"'
+# The marketplace step rewrites settings.json as well, and must not touch one that was refused.
+git init -q "$T/gh"; git -C "$T/gh" remote add origin git@github.com:someone/mkt.git
+mine; printf '{"extraKnownMarketplaces":{"gh":{"source":{"source":"directory","path":"%s"}}}}\n' "$T/gh" >"$C/settings.json"; cp "$C/settings.json" "$T/before.json"
+out="$(PATH="$T/nocp:$PATH" run "$here/restore.sh" --from OldMac)"
+check "a refused settings.json is not rewritten later" 'cmp -s "$C/settings.json" "$T/before.json" && grep -q "marketplaces not checked" <<<"$out"'
+chmod 555 "$C"; out="$(run "$here/remote-marketplaces.sh")"; code=$?; chmod 755 "$C"
+check "marketplaces: a failed write leaves it whole"  '[ "$code" != 0 ] && cmp -s "$C/settings.json" "$T/before.json" && grep -q "could not write" <<<"$out"'
+chmod 640 "$C/settings.json"; run "$here/remote-marketplaces.sh" >/dev/null
+check "marketplaces: CONTROL, it writes, same mode"   'grep -q someone/mkt "$C/settings.json" && [ "$(ls -l "$C/settings.json" | cut -c1-10)" = "-rw-r-----" ]'
+# A rename that succeeds and still reports a failure: the backup is then the only old text.
+mkdir "$T/liar"; printf '#!/bin/sh\n/bin/mv "$@"\nexit 1\n' >"$T/liar/mv"; chmod +x "$T/liar/mv"
+mine; PATH="$T/liar:$PATH" run "$here/restore.sh" --from OldMac >/dev/null
+check "a backup that differs is never dropped"      'grep -q mine "$C"/CLAUDE.md.bak.* 2>/dev/null'
 mine; out="$(PATH="$T/nomv:$PATH" run "$here/restore.sh" --from OldMac)"; code=$?
 check "one failed write leaves that file whole"     '[ "$code" = 4 ] && grep -q mine "$C/CLAUDE.md" && ! ls "$C"/CLAUDE.md.* >/dev/null 2>&1'
 check "and the others are restored"                 'grep -q old "$C/settings.json" && grep -q new "$C/hooks/h.sh"'
@@ -70,6 +83,9 @@ run "$here/install.sh" >/dev/null
 check "install: CONTROL, it wires the hook"         'wired && grep -q mine "$C/settings.json" && ls "$C"/settings.json.bak.* >/dev/null'
 run "$here/install.sh" --remove >/dev/null
 check "install: and removes it"                     '! wired && grep -q mine "$C/settings.json"'
+echo '{"hooks":{"SessionEnd":[{"matcher":"x"}]}}' >"$C/settings.json"; run "$here/install.sh" >/dev/null
+run "$here/install.sh" --remove >/dev/null; code=$?
+check "install: an entry without hooks is kept"     '[ "$code" = 0 ] && ! wired && [ "$(jq -c .hooks.SessionEnd "$C/settings.json")" = "[{\"matcher\":\"x\"}]" ]'
 for bad in "" "[]" '{"hooks":"x"}'; do
   printf '%s' "$bad" >"$C/settings.json"; out="$(run "$here/install.sh")"; code=$?
   check "install: says it cannot edit '$bad'"       '[ "$code" = 2 ] && [ "$(cat "$C/settings.json")" = "$bad" ] && ! grep -q "already present" <<<"$out"'
