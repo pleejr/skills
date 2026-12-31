@@ -29,7 +29,7 @@ S="${CLAUDE_SKILL_DIR}/../snapshot/scripts"
    Without `--from`, it uses this hostname's snapshot, or the only one there is. With several, it refuses and lists them. **Ask which one.**
 3. **Give the user the printed list of manual steps:** the SSH key, `gh auth login`, the `claude` install and `/login`, MCP sign-in, secret files, and submodules. **The restore is not finished until these are done.**
 4. **Clone the listed repositories.** The commands are printed.
-5. **Turn saving on:** `"$S/init.sh" "$MACHINE_CONFIG_REPO"`, then `claude plugin install machine-config@pleejr` if the restored settings did not bring it. Without the plugin, run `"$S/install.sh"`.
+5. **Turn saving on:** `"$S/init.sh" "$MACHINE_CONFIG_REPO"`, with that path written out, since an `export` does not last between calls. Then always run `claude plugin install machine-config@pleejr`. **The restored settings can call the plugin enabled when it is not installed,** and `install.sh` then wires nothing. Only on a machine that will not have the plugin, run `"$S/install.sh"`.
 6. **Verify again,** now that the repositories exist. The run inside step 2 came too early to mean much:
 
    ```bash
@@ -39,8 +39,8 @@ S="${CLAUDE_SKILL_DIR}/../snapshot/scripts"
 What the restore does along the way:
 
 - **It keeps a dated backup** of each file it overwrites, and never deletes one it does not know.
-- **It warns when `settings.json` names another home directory.** Fix those paths, or the hooks point at nothing.
-- **It points local marketplaces at their remotes,** with `autoUpdate` on. A `directory` marketplace runs whatever one checkout happens to hold. To keep one local, set `MC_KEEP_DIRECTORY_MARKETPLACES=1`. For development, use `claude --plugin-dir`.
+- **It warns about most paths in `settings.json` that name another home directory,** though not in `--dry-run`, and not for a path inside a longer command. The `MISSING` lines of `verify.sh` show the rest. Fix them, or the hooks point at nothing.
+- **It points local marketplaces at their remotes,** with `autoUpdate` on. To do only that, run `"$S/remote-marketplaces.sh"`, with `--check` or `--dry-run` to look first. A `directory` marketplace runs whatever one checkout happens to hold. To keep one local, set `MC_KEEP_DIRECTORY_MARKETPLACES=1`. For development, use `claude --plugin-dir`.
 
 ## 2. Judge by behaviour, not by files
 
@@ -48,11 +48,11 @@ A hook can be present, executable, and wired, find that the state it needs is mi
 
 ## 3. Read the machine back after any other change
 
-Plugin updates, marketplace adds, relinks, and engine adoptions report on what they touched and call it success. Afterwards, compare the machine with **every** source that feeds it. `C` is `${CLAUDE_CONFIG_DIR:-~/.claude}`.
+Plugin updates, marketplace adds, relinks, and engine adoptions report on what they touched and call it success. Afterwards, compare the machine with **every** source that feeds it. `C` is `${CLAUDE_CONFIG_DIR:-$HOME/.claude}`.
 
 - **After a plugin update, restart before trusting it.** Until then, the loaded skill text, a hook, and a typed command can each come from a different release.
 - **After `marketplace add`, read the entry again:** `jq '.extraKnownMarketplaces' "$C/settings.json"`. The add can drop `autoUpdate` without saying so, and `remote-marketplaces.sh --check` looks only at local ones.
-- **When every skill loads twice,** compare `$C/skills/` with the skills of every enabled plugin, in all marketplaces. A linker knows only its own, and reports `already linked` over a clash.
+- **After an install or relink, and whenever skills load twice,** compare `$C/skills/` with the skills of every enabled plugin, in all marketplaces. A linker knows only its own, and reports `already linked` over a clash.
 - **A file that is installed once is never upgraded.** Compare it by checksum with the shipped copy, on each machine.
 - **Recognize a wired entry by a marker inside it, not by its path.** A plugin's path changes with each release.
 - **Enabling a plugin does not fill a slot that allows only one.** No plugin can provide `statusLine`, so it must be wired by hand.

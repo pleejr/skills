@@ -21,7 +21,11 @@ S="${CLAUDE_SKILL_DIR}/scripts"
 
 ```bash
 "$S/backup.sh" --check     # 0 current · 1 the snapshot is stale · 2 refused, or no config repo
+git -C <config repo> status --short -- machines/    # must print nothing
+git -C <config repo> log --oneline @{u}..           # must print nothing, without an error
 ```
+
+- **A 0 is not enough.** It compares files on this disk and says nothing about commits. The machine is safe only when all three are clean. An error from the last one means no remote branch, so the only copy is on this machine.
 
 - **No config repo:** say plainly that nothing is saved, and offer section 2.
 - **The session-start note reports drift:** check again before acting on it. It is written once at the start, and another session may have saved since.
@@ -39,9 +43,9 @@ claude plugin install machine-config@pleejr      # brings the hooks
 Then give the repo a **private** remote, or losing the machine loses the snapshot too. From then on it runs by itself:
 
 - **When a session ends,** `autosave.sh` saves, commits, and pushes if something changed. It runs detached, so closing the window does not stop it.
-- **When a session starts,** a hook installs shared output styles, and warns about drift or a failed save.
+- **When a session starts,** a hook installs shared output styles, and warns about drift or a refused save. **It says nothing about a commit or push that failed,** which section 1 finds.
 
-On a machine without the plugin, `"$S/install.sh"` wires the same things, and `--remove` undoes it. With the plugin on, it only removes its own older wiring.
+On a machine without the plugin, `"$S/install.sh"` wires the save, and `--remove` undoes it. It adds the drift warning and the shared styles only when `session-checks.d/` exists in the config directory. With the plugin on, it only removes its own older wiring.
 
 ## 3. Two stores, with opposite rules
 
@@ -75,10 +79,11 @@ Styles are files, kept in two stores:
 ```
 
 - **Edit a style, then promote it.** Autosave alone keeps the edit on this machine, and shared updates to that style then stop arriving here.
-- A name that already sits in one store stays there. A new one goes to the **skills** store.
+- A name that already sits in one store stays there. **Use `--to` only for a new name:** with an old one it puts the name in both stores, and `apply.sh` then refuses it.
+- A new name goes to the **skills** store if the script finds a clone of that repo, else to the config repo, which never crosses the boundary. A plugin install does not find one by itself, so set `MC_SKILLS_REPO=<skills clone>`, and read the `written to` line.
 - **Read a style before it goes to the skills store.** The guards catch home paths and credentials. They cannot see an employer's name, a ticket key, or a colleague's name.
 - `--promote` does not commit. It prints the commands that do.
-- **A local style that was edited is never overwritten.** `apply.sh` names both ways out: `--promote` publishes the local one, and `--force` takes the shared one after a backup. **Let the user choose,** since the local copy is often the newer work.
+- **A local style that was edited is never overwritten.** It is refused, and there are two ways out: `--promote` publishes the local one, and `--force` takes the shared one after a backup. **Let the user choose,** since the local copy is often the newer work. **`--force` acts on every refused style at once,** and applies the shared settings too. First run `"$S/apply.sh" --check --styles-only` and ask about each style it lists, then promote the ones to keep, and only then run `"$S/apply.sh" --styles-only --force`.
 
 `references/output-styles.md` covers the other refusals, name conflicts, and what changes when the `craft` plugin is on.
 
