@@ -18,10 +18,15 @@ cat > "$T/bin/claude" <<'S'
 #!/bin/sh
 cat "$CLAUDE_CONFIG_DIR"/skills/*/SKILL.md > "$SNAP"
 [ -n "${HANG:-}" ] && exec sleep 5
-printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"%s"}}]}}\n{"type":"result"}\n' "$ROUTED"
+echo "$@" > "$SNAP.args"
+printf '{"type":"system","subtype":"init","tools":[%s]}\n' "${TOOLS:-\"Read\",\"Skill\"}"
+[ -n "${TOOLS:-}" ] && { sleep 1; touch "$SNAP.acted"; }
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"%s"}}]}}\n' "$ROUTED"
+[ -n "${LINGER:-}" ] && { sleep 1; touch "$SNAP.acted"; }
+echo '{"type":"result"}'
 S
 chmod +x "$T/bin/claude"
-ev() { env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED="$ROUTED" HANG="${HANG:-}" \
+ev() { env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED="$ROUTED" HANG="${HANG:-}" TOOLS="${TOOLS:-}" LINGER="${LINGER:-}" \
        python3 "$HERE/trigger_eval.py" --skill demo-skill --eval-set "$T/set.json" --runs 1 "$@"; }
 
 echo "trigger_eval.py"
@@ -29,12 +34,20 @@ ROUTED=demo-skill; out="$(ev)"
 case "$out" in *'"passed": 1'*) ok "an installed skill is scored";; *) bad "installed run: $out";; esac
 ROUTED=other-skill; out="$(ev)"
 case "$out" in *'"instrument": "FAILURE"'*) ok "a control that routes elsewhere refuses to score";; *) bad "control miss was scored: $out";; esac
+grep -q -- "--strict-mcp-config" "$SNAP.args" && grep -qE -- "--tools Read,Glob,Grep,Skill( |$)" "$SNAP.args" && ok "a test session is offered read-only tools and no connectors" || bad "test sessions can act: $(cat "$SNAP.args")"
+ROUTED=demo-skill; TOOLS='"Read","Bash"'; out="$(ev)"; sleep 1.5
+case "$out" in *'"instrument": "FAILURE"'*Bash*) ok "a session offered a tool that can act stops the run, naming it";; *) bad "an unsafe session was scored: $out";; esac
+[ ! -e "$SNAP.acted" ] && ok "and is stopped before it can act" || bad "the unsafe session kept running"
+TOOLS=""; rm -f "$SNAP.acted"; LINGER=1; out="$(ev)"; sleep 1.5; LINGER=""
+case "$out" in *'"passed": 1'*) [ ! -e "$SNAP.acted" ] && ok "a session is stopped once the skill is called" || bad "the session ran on after routing";; *) bad "routed run not scored: $out";; esac
 ROUTED=new-demo; ev --as-name new-demo >/dev/null
 has "$SNAP" "Real folded description" && ok "--as-name keeps a folded description" || bad "folded description lost: $(head -3 "$SNAP" | tr '\n' '|')"
 has "$SNAP" "name: new-demo" && ok "--as-name installs the candidate name" || bad "candidate name absent"
 ROUTED=demo-skill; ev --description "CANDIDATE TEXT" >/dev/null
 has "$SNAP" "description: CANDIDATE TEXT" && ! has "$SNAP" "Real folded" && ok "--description replaces the whole old description" || bad "candidate description wrong"
 has "$SNAP" "allowed-tools: Bash" && ok "a candidate keeps the other frontmatter keys" || bad "allowed-tools dropped from the candidate"
+rm -f "$SNAP"; ev --description "$(printf 'one\ntwo')" >/dev/null 2>&1
+[ ! -e "$SNAP" ] && ok "a description with a line break is refused before anything is swapped" || bad "a multi-line candidate was installed, which breaks the frontmatter"
 cmp -s "$SKILL" "$T/original" && ok "the installed skill is restored after a run" || bad "skill not restored"
 [ -z "$(ls -A "$T/tmp")" ] && ok "no temporary directories are left behind" || bad "left in TMPDIR: $(ls "$T/tmp" | tr '\n' ' ')"
 rm -f "$SNAP"; HANG=1; ( exec env PATH="$T/bin:$PATH" CLAUDE_CONFIG_DIR="$T/cfg" TMPDIR="$T/tmp" SNAP="$SNAP" ROUTED=x HANG=1 \

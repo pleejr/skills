@@ -11,7 +11,7 @@ fails to trigger is reported as INSTRUMENT FAILURE, never as a description resul
                   and name the skill outright. `controlled` (a further probe, no Skill
                   call) is a pass.
 """
-import argparse, json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile
+import argparse, json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile, threading
 from concurrent.futures import ThreadPoolExecutor
 
 CONFIG_DIR = pathlib.Path(os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"))
@@ -49,34 +49,50 @@ def resolve_live(skill: str) -> pathlib.Path:
 # the auto-mode classifier, and working around that refusal is not the job.
 MID_TASK_TOOLS = ["Bash", "Grep", "Glob", "Read", "Skill"]
 
+# Prompt mode asks only which skill is chosen, so its sessions get no tool that can act.
+# They inherit the machine's permission mode and allow rules: without this, a prompt such
+# as "release this to production" would be carried out.
+PROMPT_TOOLS = ["Read", "Glob", "Grep", "Skill"]
+
+
+class UnsafeSession(Exception):
+    """A test session was offered a tool outside PROMPT_TOOLS."""
+
 
 def run_query(query: str, skill_name: str, model: str, timeout: int, cwd: str) -> bool | None:
     """True/False = triggered or not. None = the run itself failed (not a result)."""
     env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
+    p = subprocess.Popen(
+        ["claude", "-p", query, "--output-format", "stream-json", "--verbose",
+         "--model", model, "--tools", ",".join(PROMPT_TOOLS), "--strict-mcp-config"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+        cwd=cwd, env=env,
+    )
+    timer = threading.Timer(timeout, p.kill)
+    timer.start()
     try:
-        p = subprocess.run(
-            ["claude", "-p", query, "--output-format", "stream-json",
-             "--verbose", "--model", model],
-            capture_output=True, timeout=timeout, cwd=cwd, env=env,
-            stdin=subprocess.DEVNULL,
-        )
-    except subprocess.TimeoutExpired:
+        for line in p.stdout:
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if e.get("type") == "system" and e.get("subtype") == "init":
+                extra = sorted(set(e.get("tools", [])) - set(PROMPT_TOOLS))
+                if extra:
+                    raise UnsafeSession(", ".join(extra[:5]))
+            elif e.get("type") == "assistant":
+                for c in e.get("message", {}).get("content", []):
+                    if (c.get("type") == "tool_use" and c.get("name") == "Skill"
+                            and c.get("input", {}).get("skill") == skill_name):
+                        return True  # decided: the rest of the session is only cost
+            elif e.get("type") == "result":
+                return False
         return None
-    ok = False
-    saw_result = False
-    for line in p.stdout.decode("utf-8", "replace").splitlines():
-        try:
-            e = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if e.get("type") == "assistant":
-            for c in e.get("message", {}).get("content", []):
-                if c.get("type") == "tool_use" and c.get("name") == "Skill":
-                    if c.get("input", {}).get("skill") == skill_name:
-                        ok = True
-        elif e.get("type") == "result":
-            saw_result = True
-    return ok if saw_result else None
+    finally:
+        timer.cancel()
+        p.kill()
+        p.stdout.close()
+        p.wait()
 
 
 def run_mid_task(item, skill_name, model, timeout):
@@ -302,7 +318,7 @@ def candidate_text(text, name, desc=None):
         if block.startswith("name:"):
             keys[i] = f"name: {name}\n"
         elif block.startswith("description:") and desc:
-            keys[i] = f"description: {desc}\n"
+            keys[i] = f"description: {desc.strip()}\n"
     return "---" + "".join(keys) + "---" + body
 
 
@@ -323,6 +339,10 @@ def main():
 
     if not (a.eval_set or a.mid_task_set):
         ap.error("pass --eval-set, --mid-task-set, or both")
+    if a.description and "\n" in a.description.strip():
+        # Two lines break the frontmatter, the skill silently fails to load, and every
+        # query then scores as a non-trigger.
+        ap.error("--description must be one line (did a search match more than the frontmatter?)")
 
     eval_set = json.loads(pathlib.Path(a.eval_set).read_text()) if a.eval_set else []
     mid_set = json.loads(pathlib.Path(a.mid_task_set).read_text()) if a.mid_task_set else []
@@ -447,6 +467,10 @@ def main():
 
         print(json.dumps(out, indent=1))
         return 0
+    except UnsafeSession as e:
+        print(json.dumps({"instrument": "FAILURE",
+                          "note": f"a test session was offered tools that can act ({e}); nothing was scored"}, indent=1))
+        return 2
     finally:
         cleanup()
 
