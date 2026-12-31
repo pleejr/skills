@@ -182,14 +182,39 @@ mv "$GH.off" "$GH"
 rm -rf "$DATA"; mkdir -p "$DATA"; installed 1.1.0 "$S1" 2.2.0 "$D0"
 out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
 if ! printf '%s' "$out" | grep -q 'not checked'; then ck 0 "CONTROL: with every marketplace reachable, nothing is unchecked"; else ck 1 "fixture unreachable: $out"; fi
-base="$(printf '%s' "$out" | sed -n 's/.*[ :]\([0-9][0-9]*\) current.*/\1/p' | head -1)"
 mv "$GH" "$GH.off"
 for when in "in the run that failed" "inside the interval"; do
   if [ "$when" = "inside the interval" ]; then out="$(run | msg)"; else out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"; fi
   if printf '%s' "$out" | grep -q 'not checked:.*mk (lookup failed'; then ck 0 "a failed lookup over an earlier copy is not checked, $when"; else ck 1 "failure hidden $when: $out"; fi
   if printf '%s' "$out" | grep -q 'not checked:.*cg@ext (lookup failed'; then ck 0 "so is an external plugin's, $when"; else ck 1 "external failure hidden $when: $out"; fi
-  if [ "$(printf '%s' "$out" | sed -n 's/.*[ :]\([0-9][0-9]*\) current.*/\1/p' | head -1)" -lt "$base" ]; then ck 0 "its plugins are not counted as current, $when"; else ck 1 "counted as current $when: $out"; fi
+  # dp@dir, the one plugin that was really looked up, is outdated.
+  if printf '%s' "$out" | grep -q '1 outdated, 0 current'; then ck 0 "none of them counts as current, $when"; else ck 1 "counted as current $when: $out"; fi
 done
+# A plugin that the earlier copy does not know may be newer than it: never offer to uninstall it.
+python3 - "$G/plugins/installed_plugins.json" <<'PY'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p))
+d["plugins"]["late@mk"] = [dict(d["plugins"]["ver@mk"][0])]; json.dump(d, open(p, "w"))
+PY
+out="$(run | msg)"
+if printf '%s' "$out" | grep -q 'late@mk (not in the earlier copy)' && ! printf '%s' "$out" | grep -q 'uninstall'; then ck 0 "a plugin missing from an earlier copy is not called dropped"; else ck 1 "offered to uninstall a newer plugin: $out"; fi
+# With no marketplace looked up, the report claims no lookup time.
+keep="$(cat "$G/plugins/installed_plugins.json")"
+python3 - "$G/plugins/installed_plugins.json" <<'PY'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p))
+d["plugins"] = {"ver@mk": d["plugins"]["ver@mk"]}; json.dump(d, open(p, "w"))
+PY
+out="$(run | msg)"
+if printf '%s' "$out" | grep -q 'plugins: 0 current · not checked: mk'; then ck 0 "a failed lookup claims no lookup time"; else ck 1 "claimed a lookup: $out"; fi
+printf '%s' "$keep" > "$G/plugins/installed_plugins.json"
+# A failure stamped by the old version, which kept no reason, is looked up again at once.
+python3 - "$DATA/state.json" <<'PY'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p)); d["ext:cg@ext"].pop("error"); json.dump(d, open(p, "w"))
+PY
+out="$(run | msg)"
+if printf '%s' "$out" | grep -q 'cg@ext (lookup failed'; then ck 0 "an entry of the old version is looked up again"; else ck 1 "old failure read as current: $out"; fi
 # CONTROL: what the earlier copy already proves outdated is still named.
 installed 1.0.0 "$S0" 2.1.0 "$D0"
 out="$(run | msg)"
@@ -202,6 +227,13 @@ mv "$GH.off" "$GH"; installed 1.0.0 "$S0" 2.1.0 "$D0"
 out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
 if ! printf '%s' "$out" | grep -q 'not checked'; then ck 0 "the next good lookup clears it"; else ck 1 "failure stuck: $out"; fi
 installed 1.1.0 "$S1" 2.2.0 "$D0"
+
+# The marketplace answers and only the plugin's own repo does not: one fewer is current.
+n="$(PLUGIN_UPDATES_INTERVAL=0 run | msg | sed -n 's/.* \([0-9][0-9]*\) current.*/\1/p' | head -1)"
+mv "$GH/cg.git" "$GH/cg.off"
+out="$(PLUGIN_UPDATES_INTERVAL=0 run | msg)"
+if printf '%s' "$out" | grep -q " $((n - 1)) current · not checked: cg@ext (lookup failed"; then ck 0 "an external plugin whose own repo fails is not current"; else ck 1 "counted as current (was $n): $out"; fi
+mv "$GH/cg.off" "$GH/cg.git"
 
 # 7f — one plugin with a source this check cannot read must not silence the rest.
 cp "$G/plugins/installed_plugins.json" "$T/inst.keep"

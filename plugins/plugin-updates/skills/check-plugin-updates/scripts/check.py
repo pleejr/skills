@@ -150,7 +150,7 @@ def external(ident, src, state, due):
     st = state.setdefault("ext:" + ident, {})
     if due:
         st["stamp"] = time.time()
-        st.pop("error", None)
+        st["error"] = None  # present on success too: an entry without it predates this record
         if min(8.0, remaining()) <= 1:
             st["error"] = "out of time"
         else:
@@ -246,6 +246,9 @@ def main():
                 upd = f"(cd {rec['projectPath']} && {upd})"
             inst = str(rec.get("version", ""))
             entry = entries.get(name)
+            if entry is None and err:  # it may have been added after the earlier copy was made
+                unchecked[ident] = "not in the earlier copy"
+                continue
             if entry is None:
                 notes.append(f"{ident} is no longer in the {mkt} marketplace (claude plugin uninstall {ident} if unwanted)")
                 continue
@@ -279,7 +282,7 @@ def main():
                     # The catalog names the repo and nothing else: ask that repo.
                     st = state.get("ext:" + ident, {})
                     stamp = float(st.get("stamp", 0))
-                    due = ("--refresh" in sys.argv or now >= stamp + interval
+                    due = ("--refresh" in sys.argv or now >= stamp + interval or "error" not in st
                            or epoch(rec.get("lastUpdated", "")) > stamp)
                     ver, why = external(ident, psrc, state, due)
                     if why:
