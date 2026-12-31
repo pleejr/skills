@@ -28,7 +28,7 @@ An outage looks like a local fault: a push fails, a workflow stays `queued`, a p
 | A `gh` call with no address in the error | the `--hostname` or `-R HOST/OWNER/REPO` value; else `GH_HOST`; else, inside a checkout, `watch-github-status --remote-host origin --fetch`; else github.com if `gh auth status` lists nothing else |
 | Actions, webhooks, pull requests, or "is GitHub down" | nothing to check |
 
-`--remote-host` exits 0 for github.com, 4 for another host, and 2 for no such repository or remote. It resolves SSH aliases, which the address alone hides. For another host, say that githubstatus.com does not cover it, and stop. If the host cannot be settled, say so and do not read the page.
+`--remote-host` exits 0 for github.com, 4 for another host, and 2 for no such repository or remote: then name the remote and run it again. It resolves SSH aliases, which the address alone hides. For another host, say that githubstatus.com does not cover it, and stop. If the host cannot be settled, say so and do not read the page.
 
 **Then read the status page** for the components the failing work uses. A push needs only `Git Operations`:
 

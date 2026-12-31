@@ -64,7 +64,7 @@ main_container = merge(local.main_container_base, local.efs_enabled ? {
 } : {})
 ```
 
-This applies to anything the provider compares as one block of text: `jsonencode`d policies and container definitions, `user_data`, and templated config files.
+This applies to anything the provider compares as one block of text: `jsonencode`d policies and container definitions, `user_data`, and templated config files. There an added empty key, a new order, or a change of spacing is a real difference.
 
 **Measure both cases.** Run `jsonencode(before) == jsonencode(after)` on the real expressions. It must be `true` with the feature off and **`false` with it on**. If both say `true`, it is measuring nothing.
 
@@ -82,6 +82,8 @@ Search for floating pins with the commands in `references/pins-and-probes.md`, a
 | Minor | nothing until bumped | arrives everywhere at once, open branches included, if the range allows it (`~> 4.5.0` takes patches only) | arrives everywhere at once |
 | Major | nothing until bumped | does not arrive | arrives at the next init |
 
+**Where consumers float, state the cost of both levels before choosing one.**
+
 To see what a range resolves to, run the probe in that reference instead of arguing about it.
 
 ## 6. When the shared thing is a data producer
@@ -93,7 +95,7 @@ grep -rniE '<schema>\.<table>' <deployed-code>/
 ```
 
 - **Separate the readers from the writers by eye.** A quoted name, a templated one, or one without its schema needs its own search. Until those have run, "nothing reads it" is not an answer.
-- **Compare schedules.** Readers left running on a paused job's tables do not fail; they act on old data, such as sending a message to the wrong audience.
+- **Compare schedules.** Every reader that runs while the job is paused is affected, not only the next one. Readers left running on a paused job's tables do not fail; they act on old data, such as sending a message to the wrong audience.
 - **Ask how the job finds new data.** One that reads from a saved point catches up later. One that compares against its last snapshot permanently loses anything that appeared and disappeared during the pause.
 
 ## 7. Report

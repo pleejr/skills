@@ -18,6 +18,8 @@ The time of the last reading is kept under `$TMPDIR`, one file for each componen
 
 ## `github-outage-announcer`
 
+It posts as the bot whose token it is given, and never as the user.
+
 A separate process that keeps one Slack thread current until GitHub recovers. It never starts `claude`. The source is `scripts/github-outage-announcer.sh`.
 
 | Mode | What it does |

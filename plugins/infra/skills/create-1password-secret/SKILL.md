@@ -60,7 +60,7 @@ Once the user is done with the pane, close it with `herdr pane close <pane id>`,
 
 ## 5. What the user will see
 
-`op-new-secret` asks for the secret first, hidden, and twice unless `--once` is passed. It then shows the item with only the secret's length, and waits for `y`.
+1Password may ask the user to approve access. Then `op-new-secret` asks for the secret, hidden, and twice unless `--once` is passed. It then shows the item with only the secret's length, and waits for `y`.
 
 - **It refuses** a value of more than one line, a control character such as Backspace, and invalid UTF-8. It warns about spaces at either end. To correct an entry, paste again.
 - **It takes up to 65,536 characters** on one line. Store a PEM key or a JSON key file in the 1Password app by hand.

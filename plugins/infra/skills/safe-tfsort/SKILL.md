@@ -11,7 +11,7 @@ summary: Sort Terraform variable and output blocks alphabetically without losing
 
 ## 1. Run it
 
-Format first. The wrapper compares lines exactly, so a file that was never formatted is often reported as `REVERTED` for its spacing alone.
+Format first. The wrapper compares lines exactly, so a file that was never formatted is often reported as `REVERTED` for its spacing alone. `fmt` writes to the file, so to preview without any change, run both on a copy.
 
 ```bash
 S="${CLAUDE_SKILL_DIR}/scripts/tfsort_safe.py"

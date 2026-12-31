@@ -9,7 +9,7 @@ summary: Handle a live credential found where it should not be — list everythi
 
 Two urges make this worse. Revoking at once destroys the only evidence of what the credential could reach. Writing it up quickly leaks it again. The find is one sighting of an identity whose reach is still unknown, so measure that reach first.
 
-**If someone is using the credential right now, revoke it first.** Then say in the report which evidence was given up for speed.
+**If someone is abusing the credential right now, revoke it first.** The automation it belongs to is not abuse. Then say in the report which evidence was given up for speed.
 
 **Never print, paste, or quote the value,** in a command, a message, or a report. To refer to it, use its length, its type, or the first four characters of a key id.
 
