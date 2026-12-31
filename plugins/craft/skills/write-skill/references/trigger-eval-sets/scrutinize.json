@@ -1,0 +1,50 @@
+[
+ {
+  "query": "Poke holes in this design doc before I send it out.",
+  "should_trigger": true
+ },
+ {
+  "query": "Scrutinize this Terraform module layout.",
+  "should_trigger": true
+ },
+ {
+  "query": "What am I missing in this rollout plan?",
+  "should_trigger": true
+ },
+ {
+  "query": "Red team this API contract.",
+  "should_trigger": true
+ },
+ {
+  "query": "Is this architecture sound? Tear it apart.",
+  "should_trigger": true
+ },
+ {
+  "query": "Review this proposal critically and rank what's wrong with it.",
+  "should_trigger": true
+ },
+ {
+  "query": "Run a security review of the changes on this branch.",
+  "should_trigger": false
+ },
+ {
+  "query": "The query came back empty. Is that real?",
+  "should_trigger": false
+ },
+ {
+  "query": "I granted the role and they still get a 403.",
+  "should_trigger": false
+ },
+ {
+  "query": "Fix the failing unit test in parser.py.",
+  "should_trigger": false
+ },
+ {
+  "query": "Is this terraform plan safe to apply?",
+  "should_trigger": false
+ },
+ {
+  "query": "Explain what a service mesh is in plain English.",
+  "should_trigger": false
+ }
+]

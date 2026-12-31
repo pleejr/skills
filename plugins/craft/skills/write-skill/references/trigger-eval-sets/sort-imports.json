@@ -1,0 +1,50 @@
+[
+ {
+  "query": "Sort the imports in src/app.py.",
+  "should_trigger": true
+ },
+ {
+  "query": "CI fails with an import/order lint error. Fix it.",
+  "should_trigger": true
+ },
+ {
+  "query": "The imports in this file are a mess. Organize them.",
+  "should_trigger": true
+ },
+ {
+  "query": "isort this package.",
+  "should_trigger": true
+ },
+ {
+  "query": "Group the imports in these TypeScript files.",
+  "should_trigger": true
+ },
+ {
+  "query": "Alphabetize the Go imports in main.go.",
+  "should_trigger": true
+ },
+ {
+  "query": "Sort the variables in variables.tf.",
+  "should_trigger": false
+ },
+ {
+  "query": "Remove the unused imports from this file.",
+  "should_trigger": false
+ },
+ {
+  "query": "Rename the utils module to helpers.",
+  "should_trigger": false
+ },
+ {
+  "query": "Format this whole repository.",
+  "should_trigger": false
+ },
+ {
+  "query": "Sort this CSV by date.",
+  "should_trigger": false
+ },
+ {
+  "query": "Import the existing bucket into Terraform state.",
+  "should_trigger": false
+ }
+]

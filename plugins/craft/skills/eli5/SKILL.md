@@ -1,41 +1,37 @@
 ---
 name: eli5
-description: This skill should be used when explaining a technical concept, system, error, or piece of code in plain language to someone who lacks the background — a non-engineer, or an expert from another domain — using an analogy that carries the explanation rather than decorating it. Produces a short answer: the mechanism in one sentence, an analogy mapped part-by-part onto it, where that analogy breaks down, and the real vocabulary to take away. Guards against decorative analogies, jargon-swapping, and unflagged lies-to-children. Triggers: "ELI5", "explain like I'm five", "in plain English", "explain this simply", "layman's terms", "no jargon", "give me an analogy for", "how would you explain this to a non-engineer", "dumb this down", "I don't have the background for this", "what does this actually mean". Distinct from `paste-ready-brief` (a thread message for a competent peer in another specialism — that keeps the vocabulary and drops the narration; this replaces the vocabulary with an analogy) and from `scrutinize` (evaluates an artifact; this explains rather than judges). NOT for authoring user-facing docs, tutorials, or a README, and NOT for shortening a technical answer for an expert — use it when the reader lacks the background, not the time.
-version: 1.0.1
-summary: Plain-language explanation with a load-bearing analogy — mechanism in one sentence, analogy mapped part-by-part, where it breaks down, and the real vocabulary — with guards against decorative analogies, jargon-swapping, and unflagged simplifications.
+description: This skill should be used when explaining a technical concept, system, error, or piece of code in plain language to someone who lacks the background — a non-engineer, or an expert from another field. Gives a short answer in four parts: the mechanism in one sentence, an everyday analogy matched to it part by part, where that analogy stops being true, and the real terms to take away. Guards against decorative analogies, jargon swapped for more jargon, and simplifications that are false and not marked. Triggers: "ELI5", "explain like I'm five", "in plain English", "explain this simply", "layman's terms", "no jargon", "give me an analogy for", "how would you explain this to a non-engineer", "how do I explain this to my manager", "dumb this down", "I don't have the background for this", "what does this actually mean". Distinct from `paste-ready-brief` (a message for a competent colleague, which keeps the technical terms) and from `scrutinize` (judges an artifact; this explains one). Distinct from `probe-understanding` (tests what the user knows). NOT for writing docs, tutorials, or a README, and NOT for shortening an answer for an expert — use it when the reader lacks the background, not the time.
+version: 1.1.0
+summary: Plain-language explanation in four parts — the mechanism in one sentence, an analogy mapped part by part, where it breaks down, and the real terms — with guards against decorative analogies, swapped jargon, and unmarked simplifications.
 ---
 
-# eli5 — explain it simply without making it wrong
+# Explain it simply and keep it true
 
-The hard part of a simplified explanation is not making it simple; it is staying **correct** while doing so. A fluent analogy that installs a wrong mental model is worse than no analogy — the reader now has confident false intuition and no reason to question it. Optimize for what the reader can correctly predict afterwards, not for how smooth it sounded.
+Making an explanation simple is easy. Keeping it correct is the work. A smooth analogy that teaches the wrong model is worse than none, because the reader now trusts it. Judge the answer by what the reader could correctly predict afterwards.
 
-"Five" describes the reader's **prior knowledge**, not their intelligence. Never write down to them.
+"Five" describes what the reader already knows, not how clever they are. Never talk down.
 
 ## Method
 
-**1. Pin the mechanism first.** Before reaching for any analogy, state what actually happens in one technically correct sentence (internally, if not in the output). An analogy cannot be mapped onto something not yet pinned down — skipping this is how decorative analogies get in.
+1. **Pin down the mechanism.** State what actually happens in one technically correct sentence before looking for an analogy. An analogy cannot be matched to something still vague.
+2. **Choose an analogy that works the same way.** Look in ordinary experience for the same actors, the same limits, and the same ways of failing. "It's like a highway" is a resemblance, not a match.
+3. **Match the parts out loud.** Say which part of the analogy stands for which real part. If a piece of the mechanism has no counterpart, extend the analogy or replace it.
+4. **Say where it stops being true.** Every analogy fails somewhere. Give the limit in one sentence: "this stops holding once X, because…".
+5. **Finish on the real terms.** Name and briefly define them, so the reader can search, read the docs, or ask the next question.
 
-**2. Pick the analogy for structure, not vibe.** The right source is something in the reader's ordinary experience whose *causal relationships* match the target's: same actors, same constraints, same failure modes. Surface resemblance ("it's like a highway") is not structural match.
+## Checks before answering
 
-**3. Map it explicitly.** Name which part of the analogy corresponds to which part of the real thing. This is the load-bearing test: if a piece of the mechanism has no counterpart, the analogy is too small — extend or replace it. If the analogy can be deleted with nothing lost, it was decoration.
+- **Is the analogy doing any work?** If it can be deleted and nothing is lost, delete it.
+- **What would the reader wrongly predict from it?** If they might act on that, choose another. This is the most common harm.
+- **Is jargon explained with more jargon?** "Idempotent means having the property of idempotency" explains nothing; "safe to repeat, because doing it twice changes nothing more" does. A sharp twelve-year-old should follow every sentence.
+- **Is any simplification false?** Some are useful and fine to keep. Mark them where they appear: "roughly; it is really more like…".
+- **Is this the question that was asked?** Simplify the explanation, never the question. If it cannot be made simple, say so and explain it as plainly as it allows.
+- **Is it short?** Aim for about 150 words. Past 300 it has failed; split it into two passes.
 
-**4. State where it breaks.** Every analogy diverges somewhere. Say where, before the reader walks into it. One sentence: "this stops holding once X, because…" Naming the boundary is what makes the analogy safe to use.
+## When no analogy fits
 
-**5. Land back on the real terms.** Close with the actual vocabulary, briefly defined. The reader should be able to search, ask a follow-up, or read the docs afterwards — an explanation that leaves them fluent only in the analogy has stranded them.
+Some things have no honest everyday counterpart. Say so, and explain in short, concrete sentences without jargon. A clear literal explanation beats a strained comparison. A partial analogy is fine when its scope is stated: "only the timing works like a queue at a deli counter".
 
-## Failure modes to avoid
+## Output
 
-- **Jargon-swapping.** Replacing a term with its longer definition is not simplification: "idempotent" → "safe to apply repeatedly without changing the outcome after the first time" is progress; "idempotent" → "having the property of idempotency" is not. Test: could a sharp twelve-year-old with no domain background follow the sentence?
-- **Decorative analogy.** Introduced, then never used again. If the mechanism is explained entirely in the paragraph *after* the analogy, cut the analogy.
-- **Analogies that smuggle wrong intuitions.** The most common damage. Ask what a reader would *wrongly predict* from the analogy; if it is something they'd plausibly act on, pick a different one.
-- **Unflagged lies-to-children.** Some simplifications are knowingly false but pedagogically necessary (a scaffold to be discarded later). That is legitimate — flag it inline rather than pretending: "roughly; it's actually more like…". The reader should know which parts will need revising.
-- **Length.** Compression is the deliverable. Default to ~150 words; past ~300 the ELI5 has failed at its own job. Split into two passes rather than sprawling.
-- **Answering an easier adjacent question.** Simplify the explanation, never the question. If the honest answer is "this is genuinely irreducible," say that and explain it plainly.
-
-## When no good analogy exists
-
-Some things have no honest counterpart in everyday experience. Forcing one is how wrong models get installed. Say so and explain plainly in short, concrete, jargon-free sentences — a clear literal explanation beats a strained figurative one. Partial analogies are fine when scoped: "only the *timing* works like a queue at a deli counter; nothing else does."
-
-## Shape of the output
-
-Prose, not headers — this is short enough not to need scaffolding. In order: the one-sentence mechanism, the analogy with its mapping, where it breaks, the real terms. Offer the technical version as a one-line closing question rather than appending it by default; the reader asked for the simple one.
+Write prose without headers, in this order: the mechanism, the analogy with its parts matched, where it fails, the real terms. Do not append the technical version. Offer it in one closing line, since the reader asked for the simple one.
