@@ -12,7 +12,7 @@ from inbox.agents.claude_code import ClaudeCode
 from inbox.board import Board, Refused
 from inbox.cards import parse
 from inbox.hosts.herdr import Herdr
-from inbox.model import BLOCKED, WAITING, WORKING, Host, HostError, Session
+from inbox.model import BLOCKED, WAITING, WORKING, Host, HostError, HostTimeout, Session
 from inbox.server import bind
 
 ASK = """Did the work.
@@ -87,6 +87,15 @@ class Cards(unittest.TestCase):
     def test_mention_in_a_sentence_is_not_a_question(self):
         self.assertEqual(parse("The **Decision:** block was removed.")["kind"], "idle")
 
+    def test_option_numbers_match_the_session(self):
+        card = parse("**Decision:** Which?\n1. **Merge**: now\n2. Wait a day\n3. **Close**")
+        self.assertEqual([(o["mark"], o["title"]) for o in card["options"]],
+                         [("1", "Merge"), ("2", "Wait a day"), ("3", "Close")])
+
+    def test_fences_close_only_on_their_own_mark(self):
+        self.assertEqual(parse("````\n```\n**Decision:** Fake?\n```\n````")["kind"], "idle")
+        self.assertEqual(parse("```echo hi```\n**Decision:** Real?")["kind"], "decision")
+
     def test_hard_stop_and_actions(self):
         self.assertTrue(parse("**Decision:** hard stop, which one?\n1. **A**: x\n2. **B**: y")["hardStop"])
         self.assertEqual(parse("Done.\n\n**Actions:**\n1. Run it")["kind"], "action")
@@ -98,6 +107,11 @@ class Reading(Case):
 
     def test_ignores_subagents_tools_and_meta(self):
         self.add(assistant("s", "subagent", isSidechain=True), user("note", isMeta=True))
+        self.assertEqual(self.last().id, "m1")
+
+    def test_ignores_commands_and_notices(self):
+        self.add(user("<command-name>/model</command-name>"), user("<local-command-stdout>x</local-command-stdout>"),
+                 user("<bash-input>ls</bash-input>"), user("<task-notification>x"), user("Summary", isCompactSummary=True))
         self.assertEqual(self.last().id, "m1")
 
     def test_person_spoke_last(self):
@@ -118,12 +132,32 @@ class Reading(Case):
 
 class Answering(Case):
     def test_reaches_the_session_once(self):
-        self.assertTrue(self.board.answer("p1", "m1", "/merge"))
-        self.assertEqual(self.host.sent, [("p1", "My answer: /merge")])
+        self.assertTrue(self.board.answer("p1", "m1", "/merge\nand  tidy"))
+        self.assertEqual(self.host.sent, [("p1", "My answer: /merge\nand  tidy")])
         with self.assertRaises(Refused):
             self.board.answer("p1", "m1", "again")
         self.assertEqual(len(self.host.sent), 1)
-        self.assertEqual(json.loads((self.root / "log").read_text())["outcome"], "arrived")
+        self.assertEqual(self.outcomes(), ["sending", "arrived"])
+
+    def outcomes(self):
+        return [json.loads(line)["outcome"] for line in (self.root / "log").read_text().splitlines()]
+
+    def test_a_notice_is_not_an_arrival(self):
+        self.host.on_send = lambda text: self.add(user("<task-notification>x"), assistant("m2", "Noted"))
+        self.assertFalse(self.board.answer("p1", "m1", "yes"))
+
+    def test_nothing_is_sent_without_a_log(self):
+        self.board.log = self.root
+        with self.assertRaises(Refused):
+            self.board.answer("p1", "m1", "yes")
+        self.assertEqual(self.host.sent, [])
+
+    def test_a_host_timeout_is_unconfirmed(self):
+        def late(text):
+            raise HostTimeout("late")
+        self.host.on_send = late
+        self.assertFalse(self.board.answer("p1", "m1", "yes"))
+        self.assertEqual(self.outcomes(), ["sending", "unconfirmed"])
 
     def test_stale_working_and_blocked_are_refused(self):
         self.add(user("typed in the terminal"), assistant("m2", "New question"))
@@ -138,6 +172,7 @@ class Answering(Case):
     def test_unconfirmed_and_failed_are_reported(self):
         self.host.on_send = None
         self.assertFalse(self.board.answer("p1", "m1", "yes"))
+        self.assertTrue(self.board.cards()["cards"][0]["unconfirmed"])
 
         def fail(text):
             raise HostError("no pane")

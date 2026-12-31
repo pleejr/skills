@@ -36,6 +36,7 @@ textarea{display:block;width:100%;min-height:72px;font:inherit;color:inherit;bac
 .send{background:var(--accent);color:var(--on-accent);border:0;border-radius:8px;padding:9px 18px;font-weight:600}
 .send:disabled{opacity:.45;cursor:default}
 .plain{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 14px}
+.alert{border:1px solid var(--warn);border-radius:8px;padding:10px 14px;margin:0 0 14px}
 .empty{color:var(--dim);padding:20px}
 @media(max-width:700px){body{grid-template:auto minmax(90px,32vh) minmax(0,1fr)/minmax(0,1fr)}nav{border-right:0;border-bottom:1px solid var(--line)}main{padding:18px 16px}}
 </style>
@@ -45,7 +46,7 @@ textarea{display:block;width:100%;min-height:72px;font:inherit;color:inherit;bac
 <script>
 const GROUPS = {decision: 'Decisions', blocked: 'Permission prompts', action: 'Steps for you', idle: 'Finished or idle'}
 const $ = s => document.querySelector(s)
-let cards = [], current = null, drafts = {}, drawn = '', busy = false, notice = ''
+let cards = [], current = null, drafts = {}, drawn = '', busy = false, notice = null
 
 const el = (tag, props = {}, ...kids) => {
   const node = Object.assign(document.createElement(tag), props)
@@ -122,8 +123,9 @@ function drawList() {
   if (!cards.length) nav.append(el('p', {className: 'empty'}, 'No session is waiting on you.'))
 }
 function drawCard() {
-  const c = find(), main = $('main'), id = c ? key(c) + c.kind : ''
+  const c = find(), main = $('main'), id = c ? key(c) + c.kind + c.unconfirmed : ''
   if (id === drawn) return  // Leave a half-written answer alone.
+  if (!c && current) return retire()
   drawn = id
   main.replaceChildren()
   main.scrollTop = 0
@@ -134,6 +136,7 @@ function drawCard() {
     el('div', {className: 'dim'}, [c.label, c.topic, since(c.at)].filter(Boolean).join(', ')),
     c.question ? el('h2', {}, ...inline(c.question)) : null, c.context ? prose(c.context) : null)
   main.append(card)
+  if (c.unconfirmed) card.append(el('p', {className: 'alert'}, 'An answer was typed into this session but not confirmed. Check its terminal before you send again.'))
   if (c.kind === 'blocked') {
     card.append(el('p', {}, 'Permission prompts can only be answered in the terminal.'), focus)
     return
@@ -142,11 +145,12 @@ function drawCard() {
   const send = el('button', {className: 'send', onclick: submit}, 'Send to session')
   const refresh = () => {
     buttons.forEach((b, i) => b.setAttribute('aria-pressed', draft.pick === i))
-    send.disabled = busy || (draft.pick === null && !draft.text.trim())
+    send.disabled = busy || !find() || (draft.pick === null && !draft.text.trim())
   }
   choices.forEach((o, i) => {
     const b = el('button', {className: 'opt', onclick: () => { draft.pick = draft.pick === i ? null : i; refresh() }},
-      el('b', {}, `${i + 1}. `, ...inline(o.title)), o.detail ? el('span', {}, ...inline(o.detail)) : null)
+      el('b', {}, o.mark && `${o.mark}. `, ...inline(o.title)), o.detail ? el('span', {}, ...inline(o.detail)) : null)
+    b.dataset.mark = o.mark
     buttons.push(b)
     card.append(b)
   })
@@ -156,13 +160,19 @@ function drawCard() {
     box, el('div', {className: 'foot'}, send, focus))
   refresh()
 }
+// The open card is never swapped for another one, because the person may be typing in it.
+function retire() {
+  if ($('#moved')) return
+  $('main').prepend(el('p', {id: 'moved', className: 'alert', role: 'alert'}, 'This session moved on, so this card can no longer be answered. Pick a card from the list.'))
+  if ($('.send')) $('.send').disabled = true
+}
 function draw() { drawList(); drawCard() }
-function open(c) { current = key(c); notice = ''; draw(); status() }
+function open(c) { current = key(c); notice = null; draw(); status() }
 
 function status(problem) {
   const line = $('#status'), n = cards.filter(c => c.kind !== 'idle').length
-  line.className = problem ? 'bad' : ''
-  const text = problem || notice || `${n} waiting on you`
+  line.className = problem || notice?.bad ? 'bad' : ''
+  const text = problem || notice?.text || `${n} waiting on you`
   if (line.textContent !== text) line.textContent = text
   document.title = n ? `(${n}) Decision Inbox` : 'Decision Inbox'
 }
@@ -171,26 +181,36 @@ async function post(part, body) {
     const reply = await fetch(part, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
     const data = await reply.json()
     if (reply.ok) return data
-    status(data.error)
-  } catch { status('The inbox is not running, so nothing was sent.') }
+    notice = {bad: true, text: data.error}
+  } catch { notice = {bad: true, text: 'The inbox stopped answering, so this is not confirmed. Check the terminal.'} }
+  status()
 }
 async function submit() {
-  const c = find(), draft = drafts[current]
+  const c = find(), sentFrom = current, draft = drafts[current]
   if (busy || !c || !draft) return
-  const choices = [...c.options, ...c.standing], pick = draft.pick === null ? '' : `${draft.pick < c.options.length ? `Option ${draft.pick + 1}, ` : ''}${choices[draft.pick].title}`
+  const choices = [...c.options, ...c.standing], pick = draft.pick === null ? '' : [choices[draft.pick].mark && `Option ${choices[draft.pick].mark}`, choices[draft.pick].title].filter(Boolean).join(', ')
   const text = [pick, draft.text.trim()].filter(Boolean).join('\n')
   if (!text) return
   busy = true
+  notice = null
+  status()
   $('.send').disabled = true
   const done = await post('answer', {session: c.session, message: c.message, text})
   busy = false
   if (done) {
-    notice = done.arrived ? `Answer reached ${c.label}` : `Sent to ${c.label}, but not confirmed. Check its terminal.`
-    delete drafts[current]
-    cards = cards.filter(x => x !== c)
-    current = cards[0] ? key(cards[0]) : null
+    delete drafts[sentFrom]
+    if (done.arrived) {
+      notice = {text: `Answer reached ${c.label}`}
+      cards = cards.filter(x => key(x) !== sentFrom)
+      if (current === sentFrom) current = cards[0] ? key(cards[0]) : null
+    } else {
+      notice = {bad: true, text: `Typed into ${c.label}, but not confirmed. Check its terminal.`}
+      cards = cards.map(x => key(x) === sentFrom ? {...x, unconfirmed: true} : x)
+    }
     draw(); status()
-  } else if ($('.send')) $('.send').disabled = false
+  }
+  // Editing the box is what normally re-checks this button.
+  if ($('.send') && find()) $('.send').disabled = !(drafts[current]?.text.trim() || drafts[current]?.pick != null)
 }
 async function poll() {
   try {
@@ -198,7 +218,7 @@ async function poll() {
     if (!reply.ok) throw new Error(data.error)
     if (!busy) {
       cards = data.cards
-      if (!find()) current = cards[0] ? key(cards[0]) : null
+      if (!current && cards[0]) current = key(cards[0])
       draw()
       status()
     }
@@ -208,7 +228,7 @@ async function poll() {
 document.addEventListener('keydown', e => {
   if (e.metaKey && e.key === 'Enter' || e.ctrlKey && e.key === 'Enter') return submit()
   if (e.target.localName === 'textarea' || e.metaKey || e.ctrlKey || e.altKey) return
-  if (/^[1-9]$/.test(e.key)) document.querySelectorAll('.opt')[e.key - 1]?.click()
+  if (/^[1-9]$/.test(e.key)) document.querySelector(`.opt[data-mark="${e.key}"]`)?.click()
   const step = {j: 1, k: -1}[e.key], next = step && cards[cards.indexOf(find()) + step]
   if (next) open(next)
 })

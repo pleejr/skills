@@ -1,12 +1,13 @@
 """Combine a host and its readers into cards, and carry one answer back."""
 import json
 import re
+import sys
 import threading
 import time
 from datetime import datetime
 
 from .cards import parse
-from .model import BLOCKED, WAITING, HostError
+from .model import BLOCKED, WAITING, HostError, HostTimeout
 
 ORDER = {"decision": 0, "blocked": 1, "action": 2, "idle": 3}
 LIMIT = 4000
@@ -24,7 +25,7 @@ class Board:
     def __init__(self, host, readers, log, confirm_seconds=6):
         self.host, self.readers, self.log = host, readers, log
         self.confirm_seconds = confirm_seconds
-        self._answered = {}
+        self._answered, self._unconfirmed = {}, {}
         self._sending = threading.Lock()
 
     def _card(self, session):
@@ -36,10 +37,11 @@ class Board:
         if session.state == BLOCKED:
             return {**base, "message": "", "at": message.at if message else "", "kind": "blocked",
                     "question": "Waiting on a permission prompt", "context": "", "options": [],
-                    "standing": [], "hardStop": False}
+                    "standing": [], "hardStop": False, "unconfirmed": False}
         if session.state != WAITING or message is None or self._answered.get(session.id) == message.id:
             return None
-        return {**base, "message": message.id, "at": message.at, **parse(message.text)}
+        return {**base, "message": message.id, "at": message.at, **parse(message.text),
+                "unconfirmed": self._unconfirmed.get(session.id) == message.id}
 
     def cards(self):
         sessions = self.host.sessions()
@@ -61,24 +63,38 @@ class Board:
                 raise Refused(409, "This session moved on. Read its card again before you answer.")
             # The prefix also stops a leading "/" or "-" from being read as a command or a flag.
             sent = f"My answer: {text}"
+            bookmark = self.readers[session.agent].bookmark(session.native_id)
+            try:
+                # Written first, so nothing is ever sent without a trace.
+                self._record(session, message_id, sent, "sending")
+            except OSError as error:
+                raise Refused(500, f"Nothing was sent, because the log cannot be written: {error}") from error
             try:
                 self.host.send(session_id, sent)
+            except HostTimeout:
+                pass  # It may have gone in, so look for it as usual.
             except HostError as error:
-                self._record(session, message_id, sent, "failed")
-                raise Refused(502, str(error)) from error
-            self._answered[session_id] = message_id
-            arrived = self._arrived(session, message_id)
-            self._record(session, message_id, sent, "arrived" if arrived else "unconfirmed")
+                self._outcome(session, message_id, sent, "failed")
+                raise Refused(502, f"Nothing was sent. {error}") from error
+            arrived = self._arrived(session, bookmark, sent)
+            # An unconfirmed card stays, since the session may still be waiting.
+            (self._answered if arrived else self._unconfirmed)[session_id] = message_id
+            self._outcome(session, message_id, sent, "arrived" if arrived else "unconfirmed")
             return arrived
 
-    def _arrived(self, session, message_id):
+    def _arrived(self, session, bookmark, sent):
         reader, deadline = self.readers[session.agent], time.monotonic() + self.confirm_seconds
         while time.monotonic() < deadline:
-            message = reader.last_message(session.native_id)
-            if message is None or message.id != message_id:
+            if reader.has_prompt(session.native_id, bookmark, sent):
                 return True
             time.sleep(0.2)
         return False
+
+    def _outcome(self, *line):
+        try:
+            self._record(*line)
+        except OSError as error:  # The answer is already out, so its result still has to be shown.
+            print(f"The outcome was not logged: {error}", file=sys.stderr)
 
     def _record(self, session, message_id, text, outcome):
         line = {"at": datetime.now().astimezone().isoformat(timespec="seconds"), "session": session.native_id,

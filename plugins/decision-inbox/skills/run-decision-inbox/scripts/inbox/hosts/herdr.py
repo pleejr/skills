@@ -3,7 +3,7 @@ import json
 import shutil
 import subprocess
 
-from ..model import BLOCKED, UNKNOWN, WAITING, WORKING, Host, HostError, Session
+from ..model import BLOCKED, UNKNOWN, WAITING, WORKING, Host, HostError, HostTimeout, Session
 
 STATES = {"working": WORKING, "idle": WAITING, "done": WAITING, "blocked": BLOCKED}
 
@@ -17,8 +17,10 @@ class Herdr(Host):
         try:
             done = self._run([binary, *args], stdin=subprocess.DEVNULL, capture_output=True,
                              text=True, timeout=15)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise HostError(f"herdr did not answer: {error}") from error
+        except subprocess.TimeoutExpired as error:
+            raise HostTimeout("herdr did not answer in time") from error
+        except OSError as error:
+            raise HostError(f"herdr could not run: {error}") from error
         reply = {}
         for stream in (done.stdout, done.stderr):
             try:

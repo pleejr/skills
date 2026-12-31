@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from http.client import HTTPException
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -57,7 +58,7 @@ def call(state, part, data=None):
 def is_running(state):
     try:
         return bool(state) and call(state, "ping") == b"decision-inbox"
-    except (OSError, ValueError):
+    except (OSError, ValueError, HTTPException):
         return False
 
 

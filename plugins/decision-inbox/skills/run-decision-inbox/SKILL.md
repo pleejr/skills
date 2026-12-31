@@ -35,23 +35,24 @@ It needs Python 3.9 or newer and no packages. `decision-inbox stop` ends it; so 
 
 | Group | Meaning |
 |---|---|
-| Decisions | The closing message has a `**Decision:**` block; its bold list items become the options |
+| Decisions | The closing message has a `**Decision:**` block; its numbered or bold list items become the options |
 | Permission prompts | The session is stuck on a prompt that only its terminal can answer |
 | Steps for you | The closing message has an `**Actions:**` block |
 | Finished or idle | Anything else that ended its turn; a reply still reaches it |
 
-A session leaves the list while it works and when the user spoke last. Keys: `1` to `9` pick an
-option, `j` and `k` move, and Cmd+Enter or Ctrl+Enter sends.
+A session leaves the list while it works and when the user spoke last. Keys: `1` to `9` pick the
+option with that number, `j` and `k` move, and Cmd+Enter or Ctrl+Enter sends.
 
 ## When something is missing
 
 - **A session is not listed:** run `decision-inbox list`. `open` counts the sessions the host knows,
   and `unreadable` names those with no readable transcript, such as another config folder's.
-- **"This session moved on":** it said something new, or was answered in its terminal. Nothing was sent.
-- **"Not confirmed":** the text was typed, but the session did not take it within six seconds. Look
-  at its terminal before sending again. Half-typed text left in its prompt box is the usual cause.
-- **What was sent:** `answers.jsonl` in `${CLAUDE_CONFIG_DIR:-~/.claude}/decision-inbox/` records
-  every answer, its session, and its outcome.
+- **"This session moved on":** it said something new, or was answered in its terminal. The open card
+  stays, with any draft, but cannot be sent. Pick the session again from the list.
+- **"Not confirmed":** the answer did not show up in the transcript within six seconds, so the card
+  stays. Look at the terminal before sending again. Half-typed text left in its prompt box is the usual cause.
+- **What was sent:** `answers.jsonl` in `${CLAUDE_CONFIG_DIR:-~/.claude}/decision-inbox/` gets
+  a `sending` line before each answer and its outcome after. Nothing is sent when it cannot be written.
 
 ## Another agent product or session host
 

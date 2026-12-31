@@ -7,6 +7,21 @@ from pathlib import Path
 from ..model import Message, Reader
 
 CHUNK = 512 * 1024
+# Recorded as "user", but written by the harness: slash commands, "!" commands and notices.
+HARNESS = re.compile(r"\s*<(?:command-|local-command-|bash-|task-notification|system-reminder)")
+
+
+def person_text(entry):
+    """What the person typed, or None when this entry is not their prompt."""
+    if (entry.get("type") != "user" or entry.get("isSidechain") or entry.get("isMeta")
+            or entry.get("isCompactSummary")):
+        return None
+    content = (entry.get("message") or {}).get("content")
+    if isinstance(content, list):
+        if any(b.get("type") == "tool_result" for b in content):
+            return None
+        content = "\n".join(b.get("text", "") for b in content if b.get("type") == "text")
+    return None if HARNESS.match(content or "") else (content or "")
 
 
 class ClaudeCode(Reader):
@@ -35,6 +50,22 @@ class ClaudeCode(Reader):
         if self._seen.get(native_id, (None,))[0] != key:
             self._seen[native_id] = (key, self._read(path, stat.st_size))
         return self._seen[native_id][1]
+
+    def bookmark(self, native_id):
+        return self._path(native_id).stat().st_size
+
+    def has_prompt(self, native_id, bookmark, text):
+        wanted = " ".join(text.split())
+        with self._path(native_id).open("rb") as file:
+            file.seek(bookmark)
+            for line in file:
+                try:
+                    typed = person_text(json.loads(line))
+                except ValueError:
+                    continue
+                if typed and wanted in " ".join(typed.split()):
+                    return True
+        return False
 
     def _read(self, path, size):
         """Read back from the end, further only when the answer is not there yet."""
@@ -76,8 +107,7 @@ class ClaudeCode(Reader):
                     parts.append(text)
             elif first:
                 break
-            elif entry.get("isMeta") or (isinstance(content, list)
-                                         and any(b.get("type") == "tool_result" for b in content)):
+            elif person_text(entry) is None:
                 continue
             else:
                 return True, None  # The person spoke last, so nothing is waiting on them.

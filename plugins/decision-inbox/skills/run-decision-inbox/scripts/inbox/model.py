@@ -13,6 +13,10 @@ class HostError(Exception):
     """The host refused or failed. The message is shown to the person."""
 
 
+class HostTimeout(HostError):
+    """The host did not answer in time, so the text may or may not have gone in."""
+
+
 @dataclass(frozen=True)
 class Session:
     id: str         # what the host needs to address this session
@@ -48,4 +52,12 @@ class Reader:
 
     def last_message(self, native_id):
         """The closing message, or None when the last word was the person's."""
+        raise NotImplementedError
+
+    def bookmark(self, native_id):
+        """Where the conversation ends now, for has_prompt."""
+        raise NotImplementedError
+
+    def has_prompt(self, native_id, bookmark, text):
+        """Whether the person's prompt text was recorded after the bookmark."""
         raise NotImplementedError
