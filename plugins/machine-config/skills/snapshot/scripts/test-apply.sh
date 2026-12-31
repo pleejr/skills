@@ -451,6 +451,9 @@ printf -- '---\nname: Promoted\n---\n\nOnly on this machine.\n' > "$DST/Promoted
 cp "$DST/Promoted.md" "$T/promoted.orig"
 sum="$(cksum < "$DST/Promoted.md" | tr -d ' ')"   # as lib.sh mc_sum
 printf '%s Promoted.md\n' "$sum" >> "$MAN"
+mkdir -p "$T/nocp"; printf '#!/bin/sh\nexit 1\n' > "$T/nocp/cp"; chmod +x "$T/nocp/cp"   # every backup fails
+PATH="$T/nocp:$PATH" run --styles-only
+cmp -s "$DST/Promoted.md" "$T/promoted.orig"; ck $? "takeover: not removed when the backup fails"
 run --check --styles-only
 ! ls "$DST"/Promoted.md.bak.* >/dev/null 2>&1; ck $? "takeover: --check makes no backup"
 run --styles-only

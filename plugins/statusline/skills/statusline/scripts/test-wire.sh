@@ -181,6 +181,9 @@ has 'already wired' "$out" && ! ls "$s".bak-statusline-* >/dev/null 2>&1 \
 [ "$(jq -c '.statusLine | has("refreshInterval")' "$s")" = false ] && ok "interval 0 removes the timed refresh" || bad "interval 0 removes the timed refresh" "$(line)"
 out="$("$here/wire.sh" wire --padding x --settings "$s" 2>&1)"; rc=$?
 [ "$rc" != 0 ] && [ "$(line)" = '[null,2]' ] && ok "a bad value fails and changes nothing" || bad "a bad value fails and changes nothing" "rc=$rc $(line) $out"
+jq 'del(.statusLine.type)' "$s" > "$s.t" && mv "$s.t" "$s"
+"$here/wire.sh" wire --settings "$s" >/dev/null
+[ "$(jq -r '.statusLine.type' "$s")" = command ] && ok "wire repairs a missing type" || bad "wire repairs a missing type"
 jq '.statusLine.command = "CC_STATUSLINE=pleejr \"/old/0.0.1/statusline.sh\""' "$s" > "$s.t" && mv "$s.t" "$s"
 "$here/wire.sh" wire --settings "$s" >/dev/null
 has "$here/statusline.sh" "$(jq -r '.statusLine.command' "$s")" && [ "$(line)" = '[null,2]' ] \
