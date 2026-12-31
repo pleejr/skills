@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Checks tfsort_safe.py against a stub that behaves like the tfsort versions that
 # dropped comments: it sorts the blocks and prints no comment at all.
-set -uo pipefail
+# No pipefail: grep -q leaves at the first match, and pipefail then reports the command it cut
+# off, so a check could now and then give the wrong answer under load.
+set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 fail=0
